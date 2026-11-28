@@ -69,6 +69,9 @@ mp-lens clean --write
 - `--include-assets`: 在分析和清理中包含图片等资源文件 (默认不包含)。
 - `-v, --verbose`: 显示更详细的日志输出，有助于调试。
 - `-h, --help`: 显示帮助信息。
+- `--telemetry <true|false>`: 是否启用使用统计（默认开启）。
+
+使用统计包含命令名、版本、事件类别、时间和本地生成的随机标识，不包含命令参数、错误原文或堆栈。可用 `mp-lens --telemetry false <命令>` 关闭，也可设置 `MP_LENS_TELEMETRY_DISABLED=true` 或 `ANONYMIZED_TELEMETRY=false`；环境变量禁用优先于命令行开启。关闭使用统计不影响终端错误提示，也不关闭独立的 npm 版本检查。
 
 ### `clean` - 分析并移除未使用的文件
 

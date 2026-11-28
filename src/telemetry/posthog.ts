@@ -5,14 +5,17 @@ const POSTHOG_API_KEY =
 
 const POSTHOG_HOST = process.env.POSTHOG_HOST || 'https://us.i.posthog.com';
 
-const client = new PostHog(POSTHOG_API_KEY, { host: POSTHOG_HOST });
+let client: PostHog | undefined;
 
-// 开启调试模式
-// client.debug();
-
-client.on('error', (err) => {
-  console.error('PostHog had an error!', err);
-});
+function getClient(): PostHog {
+  if (!client) {
+    client = new PostHog(POSTHOG_API_KEY, { host: POSTHOG_HOST });
+    client.on('error', (err) => {
+      console.error('PostHog had an error!', err);
+    });
+  }
+  return client;
+}
 
 export function sendToPostHog(event: {
   event: string;
@@ -20,7 +23,7 @@ export function sendToPostHog(event: {
   properties?: Record<string, any>;
 }) {
   try {
-    client.capture({
+    getClient().capture({
       distinctId: event.distinctId,
       event: event.event,
       properties: event.properties || {},
@@ -31,5 +34,5 @@ export function sendToPostHog(event: {
 }
 
 export async function shutdownTelemetry() {
-  await client.shutdown();
+  await client?.shutdown();
 }

@@ -1,180 +1,55 @@
-import { inferIssueType, telemetry } from '../../src/telemetry';
-import { CommandEvent, ErrorEvent, UserIssueEvent } from '../../src/telemetry/events';
+import { inferIssueType, telemetry, TelemetryEvent } from '../../src/telemetry';
+import { sendToPostHog } from '../../src/telemetry/posthog';
+import { getOrCreateUserId } from '../../src/telemetry/user';
 
-// Mock PostHog
-jest.mock('../../src/telemetry/posthog', () => ({
-  sendToPostHog: jest.fn(),
-}));
-
-// Mock telemetry config
-jest.mock('../../src/telemetry/config', () => ({
-  isTelemetryEnabled: jest.fn(() => true),
-}));
-
-// Mock user ID
+jest.mock('../../src/telemetry/posthog', () => ({ sendToPostHog: jest.fn() }));
 jest.mock('../../src/telemetry/user', () => ({
   getOrCreateUserId: jest.fn(() => 'test-user-id'),
 }));
 
-import { isTelemetryEnabled } from '../../src/telemetry/config';
-import { sendToPostHog } from '../../src/telemetry/posthog';
-
-describe('Telemetry Integration Tests', () => {
-  const mockSendToPostHog = sendToPostHog as jest.MockedFunction<typeof sendToPostHog>;
-
+describe('Telemetry payload', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
-    // Initialize telemetry before each test
+    delete process.env.MP_LENS_TELEMETRY_DISABLED;
+    delete process.env.ANONYMIZED_TELEMETRY;
+  });
+
+  const base = { command: 'graph', version: '1.0.0' };
+  const events: TelemetryEvent[] = [
+    { ...base, event: 'command' },
+    { ...base, event: 'error' },
+    { ...base, event: 'user-issue', issueType: 'file-not-found' },
+  ];
+
+  it.each(events)('only forwards allowed properties for $event', (event) => {
     telemetry.init({ telemetry: true });
-  });
+    // Extra keys can still reach the runtime boundary (e.g. via object spreads).
+    const eventWithPrivateData = {
+      ...event,
+      args: ['--project', '/synthetic/private'],
+      issueMessage: 'private issue text',
+      errorMessage: 'private error text',
+      stack: 'private error stack',
+      properties: { context: 'private data' },
+    };
+    telemetry.capture(eventWithPrivateData);
 
-  describe('Command Event Tracking', () => {
-    it('should capture command events correctly', () => {
-      const commandEvent: Omit<CommandEvent, 'userId' | 'timestamp'> = {
-        event: 'command',
-        command: 'graph',
-        args: ['-f', 'html'],
-        version: '1.0.0',
-      };
-
-      telemetry.capture(commandEvent);
-
-      expect(mockSendToPostHog).toHaveBeenCalledWith({
-        event: 'command',
-        distinctId: 'test-user-id',
-        properties: expect.objectContaining({
-          command: 'graph',
-          args: ['-f', 'html'],
-          version: '1.0.0',
-        }),
-      });
-    });
-
-    it('should capture different command types', () => {
-      const commands = ['graph', 'lint', 'purgewxss', 'clean', 'cpd'];
-
-      commands.forEach((command) => {
-        const commandEvent: Omit<CommandEvent, 'userId' | 'timestamp'> = {
-          event: 'command',
-          command,
-          args: [],
-          version: '1.0.0',
-        };
-
-        telemetry.capture(commandEvent);
-      });
-
-      expect(mockSendToPostHog).toHaveBeenCalledTimes(commands.length);
-
-      commands.forEach((command, index) => {
-        expect(mockSendToPostHog).toHaveBeenNthCalledWith(index + 1, {
-          event: 'command',
-          distinctId: 'test-user-id',
-          properties: expect.objectContaining({
-            command,
-          }),
-        });
-      });
+    expect(sendToPostHog).toHaveBeenCalledWith({
+      event: event.event,
+      distinctId: 'test-user-id',
+      properties: {
+        ...base,
+        timestamp: expect.any(Number),
+        userId: 'test-user-id',
+        ...(event.event === 'user-issue' ? { issueType: 'file-not-found' } : {}),
+      },
     });
   });
 
-  describe('User Issue Event Tracking (HandledError)', () => {
-    it('should capture user issues correctly', () => {
-      const userIssueEvent: Omit<UserIssueEvent, 'userId' | 'timestamp'> = {
-        event: 'user-issue',
-        command: 'purgewxss',
-        issueType: 'file-not-found',
-        issueMessage: 'WXSS 文件未找到: /nonexistent/file.wxss',
-        version: '1.0.0',
-        args: ['purgewxss', '/nonexistent/file.wxss'],
-      };
-
-      telemetry.capture(userIssueEvent);
-
-      expect(mockSendToPostHog).toHaveBeenCalledWith({
-        event: 'user-issue',
-        distinctId: 'test-user-id',
-        properties: expect.objectContaining({
-          command: 'purgewxss',
-          issueType: 'file-not-found',
-          issueMessage: 'WXSS 文件未找到: /nonexistent/file.wxss',
-          version: '1.0.0',
-          args: ['purgewxss', '/nonexistent/file.wxss'],
-        }),
-      });
-    });
-
-    it('should track different types of user issues', () => {
-      const issues = [
-        {
-          command: 'purgewxss',
-          issueType: 'file-not-found',
-          issueMessage: 'WXSS 文件未找到: /path/file.wxss',
-        },
-        {
-          command: 'purgewxss',
-          issueType: 'invalid-file-type',
-          issueMessage: '输入文件不是 .wxss 文件: test.js',
-        },
-        {
-          command: 'lint',
-          issueType: 'file-not-found',
-          issueMessage: '目标路径未找到: /nonexistent/path',
-        },
-        {
-          command: 'lint',
-          issueType: 'invalid-file-type',
-          issueMessage: '不支持的文件类型: .js',
-        },
-        {
-          command: 'graph',
-          issueType: 'invalid-format',
-          issueMessage: '不支持的输出格式: xml',
-        },
-      ];
-
-      issues.forEach((issue) => {
-        const userIssueEvent: Omit<UserIssueEvent, 'userId' | 'timestamp'> = {
-          event: 'user-issue',
-          command: issue.command,
-          issueType: issue.issueType,
-          issueMessage: issue.issueMessage,
-          version: '1.0.0',
-          args: [],
-        };
-
-        telemetry.capture(userIssueEvent);
-      });
-
-      expect(mockSendToPostHog).toHaveBeenCalledTimes(issues.length);
-    });
-  });
-
-  describe('System Error Event Tracking', () => {
-    it('should capture system errors correctly', () => {
-      const errorEvent: Omit<ErrorEvent, 'userId' | 'timestamp'> = {
-        event: 'error',
-        command: 'graph',
-        errorMessage: 'Unexpected error occurred',
-        stack: 'Error: Unexpected error\n    at ...',
-        version: '1.0.0',
-        args: ['graph', '-f', 'html'],
-      };
-
-      telemetry.capture(errorEvent);
-
-      expect(mockSendToPostHog).toHaveBeenCalledWith({
-        event: 'error',
-        distinctId: 'test-user-id',
-        properties: expect.objectContaining({
-          command: 'graph',
-          errorMessage: 'Unexpected error occurred',
-          stack: 'Error: Unexpected error\n    at ...',
-          version: '1.0.0',
-          args: ['graph', '-f', 'html'],
-        }),
-      });
-    });
+  it('does not create an ID or send when disabled', () => {
+    telemetry.init({ telemetry: false });
+    telemetry.capture(events[0]);
+    expect(getOrCreateUserId).not.toHaveBeenCalled();
+    expect(sendToPostHog).not.toHaveBeenCalled();
   });
 
   describe('Issue Type Inference', () => {
@@ -239,81 +114,6 @@ describe('Telemetry Integration Tests', () => {
       messages.forEach((message) => {
         expect(inferIssueType(message)).toBe('other');
       });
-    });
-  });
-
-  describe('Event Properties', () => {
-    it('should include all required properties for command events', () => {
-      const commandEvent: Omit<CommandEvent, 'userId' | 'timestamp'> = {
-        event: 'command',
-        command: 'test-command',
-        args: ['arg1', 'arg2'],
-        version: '1.0.0',
-        properties: {
-          customProp: 'value',
-        },
-      };
-
-      telemetry.capture(commandEvent);
-
-      expect(mockSendToPostHog).toHaveBeenCalledWith({
-        event: 'command',
-        distinctId: 'test-user-id',
-        properties: expect.objectContaining({
-          command: 'test-command',
-          args: ['arg1', 'arg2'],
-          version: '1.0.0',
-          customProp: 'value',
-        }),
-      });
-    });
-
-    it('should include all required properties for user issue events', () => {
-      const userIssueEvent: Omit<UserIssueEvent, 'userId' | 'timestamp'> = {
-        event: 'user-issue',
-        command: 'test-command',
-        issueType: 'test-issue',
-        issueMessage: 'Test issue message',
-        version: '1.0.0',
-        args: ['arg1'],
-        properties: {
-          context: 'test-context',
-        },
-      };
-
-      telemetry.capture(userIssueEvent);
-
-      expect(mockSendToPostHog).toHaveBeenCalledWith({
-        event: 'user-issue',
-        distinctId: 'test-user-id',
-        properties: expect.objectContaining({
-          command: 'test-command',
-          issueType: 'test-issue',
-          issueMessage: 'Test issue message',
-          version: '1.0.0',
-          args: ['arg1'],
-          context: 'test-context',
-        }),
-      });
-    });
-  });
-
-  describe('Telemetry Disabled', () => {
-    it('should not send events when telemetry is disabled', () => {
-      // Mock telemetry as disabled
-      (isTelemetryEnabled as jest.Mock).mockReturnValue(false);
-
-      // Initialize telemetry as disabled
-      telemetry.init({ telemetry: false });
-
-      telemetry.capture({
-        event: 'command',
-        command: 'test',
-        args: [],
-        version: '1.0.0',
-      });
-
-      expect(mockSendToPostHog).not.toHaveBeenCalled();
     });
   });
 });

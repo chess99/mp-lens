@@ -1,36 +1,28 @@
-// telemetry/events.ts
-
 interface TelemetryBaseEvent {
-  event: string; // 事件名称
-  timestamp: number;
-  userId: string;
-  properties?: Record<string, any>;
+  command: string;
+  version: string;
 }
 
 export interface CommandEvent extends TelemetryBaseEvent {
   event: 'command';
-  command: string;
-  args: string[];
-  version: string;
 }
 
 export interface ErrorEvent extends TelemetryBaseEvent {
   event: 'error';
-  command?: string;
-  errorMessage: string;
-  stack?: string;
-  version: string;
-  args?: string[];
 }
 
-// 新增：用户遇到的预期问题事件（HandledError）
+type IssueType =
+  | 'file-not-found'
+  | 'invalid-format'
+  | 'invalid-file-type'
+  | 'config-error'
+  | 'dependency-missing'
+  | 'permission-error'
+  | 'other';
+
 export interface UserIssueEvent extends TelemetryBaseEvent {
   event: 'user-issue';
-  command: string;
-  issueType: string; // 问题类型，如 'file-not-found', 'invalid-format', 'config-error' 等
-  issueMessage: string; // 用户看到的错误信息
-  version: string;
-  args: string[];
+  issueType: IssueType;
 }
 
 export type TelemetryEvent = CommandEvent | ErrorEvent | UserIssueEvent;
@@ -39,7 +31,7 @@ export type TelemetryEvent = CommandEvent | ErrorEvent | UserIssueEvent;
  * 从 HandledError 的错误信息中推断问题类型
  * 这有助于在 PostHog 中进行分类分析
  */
-export function inferIssueType(errorMessage: string): string {
+export function inferIssueType(errorMessage: string): IssueType {
   const message = errorMessage.toLowerCase();
 
   // 文件/目录不存在

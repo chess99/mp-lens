@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import chalk from 'chalk';
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 import { clean } from './commands/clean';
 import { cpd } from './commands/cpd';
 import { diffBundle } from './commands/diffBundle';
@@ -91,7 +91,16 @@ program
   )
   .option('--essential-files <files>', '指定视为必要的文件，用逗号分隔 (覆盖配置文件)')
   .option('--include-assets', '在分析和清理中包含图片等资源文件 (默认不包含)', false)
-  .option('--telemetry <boolean>', '是否启用遥测 (默认 true)', true);
+  .option(
+    '--telemetry <boolean>',
+    '是否启用遥测 (true 或 false，默认 true)',
+    (value: string) => {
+      if (value === 'true') return true;
+      if (value === 'false') return false;
+      throw new InvalidArgumentError('仅接受 true 或 false');
+    },
+    true,
+  );
 
 function withTelemetryAction<T>(
   commandName: string,
@@ -101,13 +110,11 @@ function withTelemetryAction<T>(
     const cliOptions = program.opts() as GlobalCliOptions;
     // 初始化遥测服务，并传入命令行选项
     telemetry.init({ telemetry: cliOptions.telemetry });
-    const commandArgs = process.argv.slice(2);
     telemetry.capture({
       event: 'command',
       command: commandName,
       version,
-      args: commandArgs,
-    } as Omit<import('./telemetry').CommandEvent, 'userId' | 'timestamp'>);
+    });
     setupLogger(cliOptions);
     try {
       await action(cliOptions, ...args);
@@ -118,20 +125,15 @@ function withTelemetryAction<T>(
           event: 'user-issue',
           command: commandName,
           issueType: inferIssueType(error.message),
-          issueMessage: error.message,
           version,
-          args: commandArgs,
-        } as Omit<import('./telemetry').UserIssueEvent, 'userId' | 'timestamp'>);
+        });
       } else {
         // 上报系统错误
         telemetry.capture({
           event: 'error',
           command: commandName,
           version,
-          errorMessage: (error as Error).message,
-          stack: (error as Error).stack,
-          args: commandArgs,
-        } as Omit<import('./telemetry').ErrorEvent, 'userId' | 'timestamp'>);
+        });
       }
       const err = error as Error;
       commandErrorHandler(`Command failed: ${err.message}`, err.stack);
