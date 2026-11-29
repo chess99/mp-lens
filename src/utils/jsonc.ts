@@ -43,17 +43,12 @@ export function stripJsonCommentsAndTrailingCommas(content: string): string {
     }
 
     if (ch === '/' && next === '*') {
-      i += 2;
-      while (i < withoutBom.length) {
-        if (withoutBom[i] === '*' && withoutBom[i + 1] === '/') {
-          i += 2;
-          break;
-        }
-        if (withoutBom[i] === '\r' || withoutBom[i] === '\n') {
-          commentFree.push(withoutBom[i]);
-        }
-        i++;
+      const end = withoutBom.indexOf('*/', i + 2);
+      if (end === -1) {
+        throw new SyntaxError('块注释未闭合');
       }
+      commentFree.push(withoutBom.slice(i, end + 2).replace(/[^\r\n]/g, ' '));
+      i = end + 2;
       continue;
     }
 
@@ -66,6 +61,7 @@ export function stripJsonCommentsAndTrailingCommas(content: string): string {
   const result: string[] = [];
   inString = false;
   escaped = false;
+  let lastToken = '';
 
   for (let j = 0; j < text.length; j++) {
     const ch = text[j];
@@ -77,6 +73,7 @@ export function stripJsonCommentsAndTrailingCommas(content: string): string {
         escaped = true;
       } else if (ch === '"') {
         inString = false;
+        lastToken = '"';
       }
       continue;
     }
@@ -87,7 +84,7 @@ export function stripJsonCommentsAndTrailingCommas(content: string): string {
       continue;
     }
 
-    if (ch === ',') {
+    if (ch === ',' && lastToken && !'[{,:'.includes(lastToken)) {
       let lookahead = j + 1;
       while (lookahead < text.length && /\s/.test(text[lookahead])) {
         lookahead++;
@@ -98,6 +95,9 @@ export function stripJsonCommentsAndTrailingCommas(content: string): string {
     }
 
     result.push(ch);
+    if (!/\s/.test(ch)) {
+      lastToken = ch;
+    }
   }
 
   return result.join('');

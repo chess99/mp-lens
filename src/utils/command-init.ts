@@ -67,13 +67,17 @@ export async function initializeCommandContext(
     return p;
   };
   mergedConfig.miniappRoot = resolveProjectPathIfNeeded(mergedConfig.miniappRoot);
-  if (mergedConfig.entryFile && !mergedConfig.appJsonPath) {
+  if (mergedConfig.entryFile) {
     mergedConfig.appJsonPath = mergedConfig.entryFile;
+  }
+  if (!mergedConfig.miniappRoot && mergedConfig.appJsonPath) {
+    mergedConfig.appJsonPath = path.resolve(projectRoot, mergedConfig.appJsonPath);
+    mergedConfig.miniappRoot = path.dirname(mergedConfig.appJsonPath);
   }
 
   // --- Start: Auto-detection logic ---
   let appJsonDetection: AppJsonDetectionDetails | undefined;
-  if (!mergedConfig.miniappRoot && !mergedConfig.appJsonPath && !fileConfig?.appJsonContent) {
+  if (!mergedConfig.miniappRoot) {
     logger.debug('miniappRoot and appJsonPath not specified, attempting auto-detection...');
     appJsonDetection = detectAppJsonConfig(projectRoot);
 
@@ -249,11 +253,8 @@ function resolveAppJson(
         logger.error(`Failed to read or parse custom entry file ${appJsonPath}:`, error);
         throw new HandledError(`Failed to process entry file: ${appJsonPath}`);
       }
-    } else {
-      logger.warn(
-        `Specified entry file '${rawAppJsonPath}' not found relative to miniapp root '${miniappRoot}'. Falling back to default app.json detection.`,
-      );
     }
+    throw new HandledError(`找不到指定的入口文件: ${potentialPath}`);
   }
 
   // Priority 3: Find default app.json

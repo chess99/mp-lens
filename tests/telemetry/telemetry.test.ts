@@ -187,6 +187,37 @@ describe('Telemetry payload', () => {
         },
       });
     });
+
+    it('ignores a frame-shaped line inside the actual V8 error message', () => {
+      const pkgCliPath = path.resolve(__dirname, '../../src/cli.ts');
+      const err = new Error(`Input error\n    at copiedFrame (${pkgCliPath}:1:5)`);
+      expect(extractSafeErrorMeta(err)).toEqual({ errorName: 'Error' });
+    });
+
+    it('drops even a known module when its real path is outside the package', () => {
+      const fs = jest.requireActual<typeof import('fs')>('fs');
+      const realpath = fs.realpathSync;
+      const cliPath = realpath(path.resolve(__dirname, '../../src/cli.ts'));
+      const spy = jest.spyOn(fs, 'realpathSync').mockImplementation((file, options) => {
+        return file === cliPath ? path.resolve(cliPath, '../../outside.ts') : realpath(file, options);
+      });
+      try {
+        telemetry.init({ telemetry: true });
+        telemetry.capture({
+          event: 'error',
+          command: 'clean',
+          version: '0.2.1',
+          errorOrigin: 'cli.ts:1',
+        });
+        expect(sendToPostHog).toHaveBeenCalledWith(
+          expect.objectContaining({
+            properties: expect.not.objectContaining({ errorOrigin: expect.any(String) }),
+          }),
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   describe('Issue Type Inference', () => {

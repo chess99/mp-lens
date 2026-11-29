@@ -6,6 +6,8 @@ import { analyzeProject } from '../analyzer/analyzer';
 import { CmdCleanOptions, GlobalCliOptions } from '../types/command-options';
 import { initializeCommandContext } from '../utils/command-init';
 import { logger } from '../utils/debug-logger';
+import { HandledError } from '../utils/errors';
+import { isPathWithinRoot } from '../utils/path-containment';
 
 function isPromptCancelledError(error: unknown): boolean {
   return (
@@ -22,7 +24,14 @@ export async function clean(
   cmdOptions: CmdCleanOptions,
 ): Promise<void> {
   const context = await initializeCommandContext(cliOptions);
-  const { projectRoot } = context;
+  const { projectRoot, miniappRoot } = context;
+  if (!fs.statSync(miniappRoot, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new HandledError(`小程序目录不存在: ${miniappRoot}`);
+  }
+  const realMiniappRoot = fs.realpathSync(miniappRoot);
+  if (!isPathWithinRoot(fs.realpathSync(projectRoot), realMiniappRoot)) {
+    throw new HandledError('小程序目录位于项目外部，请用 -p 指定小程序项目目录。');
+  }
 
   const writeDirectly = cmdOptions.write ?? false;
 
@@ -84,6 +93,9 @@ export async function clean(
     for (const file of unusedFiles) {
       try {
         const relativePath = path.relative(projectRoot, file);
+        if (!isPathWithinRoot(realMiniappRoot, fs.realpathSync(path.dirname(file)))) {
+          throw new HandledError('文件所在目录已移出小程序目录');
+        }
         fs.unlinkSync(file);
         logger.debug(`已删除: ${relativePath}`);
         processedCount++;

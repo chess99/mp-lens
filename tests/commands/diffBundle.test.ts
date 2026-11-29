@@ -125,4 +125,57 @@ describe('diffBundle command', () => {
       consoleSpy.mockRestore();
     }
   });
+
+  it('resolves the base HEAD before checking out a different target', async () => {
+    const repoDir = createGitMiniappRepo();
+    tempDirs.push(repoDir);
+    const consoleSpy = jest.spyOn(console, 'log').mockImplementation();
+    try {
+      await diffBundle(cliOptions(repoDir), { base: 'HEAD', target: 'main' });
+      const output = consoleSpy.mock.calls.map((call) => call.join(' ')).join('\n');
+      expect(output).toContain('pages/index/index.js');
+      expect(output).not.toContain('所有文件大小均未发生变化');
+      expect(git(repoDir, ['branch', '--show-current'])).toBe('feature');
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('preserves a local ignored file that conflicts with the base tree', async () => {
+    const repoDir = createGitMiniappRepo();
+    tempDirs.push(repoDir);
+    fs.writeFileSync(path.join(repoDir, '.gitignore'), 'generated.js\n');
+    git(repoDir, ['add', '.gitignore']);
+    git(repoDir, ['commit', '-m', 'ignore generated file']);
+
+    const generatedFile = path.join(repoDir, 'generated.js');
+    git(repoDir, ['checkout', '-b', 'with-generated']);
+    fs.writeFileSync(generatedFile, 'tracked content');
+    git(repoDir, ['add', '-f', 'generated.js']);
+    git(repoDir, ['commit', '-m', 'track generated file']);
+    git(repoDir, ['checkout', 'feature']);
+    fs.writeFileSync(generatedFile, 'local content');
+
+    expect(git(repoDir, ['status', '--porcelain'])).toBe('');
+    await expect(diffBundle(cliOptions(repoDir), { base: 'with-generated' })).rejects.toThrow(
+      HandledError,
+    );
+    expect(fs.readFileSync(generatedFile, 'utf8')).toBe('local content');
+    expect(git(repoDir, ['branch', '--show-current'])).toBe('feature');
+  });
+
+  it('restores the original branch after a failing post-checkout hook', async () => {
+    const repoDir = createGitMiniappRepo();
+    tempDirs.push(repoDir);
+    git(repoDir, ['config', 'core.hooksPath', '.git/hooks']);
+    const baseCommit = git(repoDir, ['rev-parse', 'main']);
+    const hook = path.join(repoDir, '.git/hooks/post-checkout');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, `#!/bin/sh\nif test "$2" = "${baseCommit}"; then exit 1; fi\n`, {
+      mode: 0o755,
+    });
+
+    await expect(diffBundle(cliOptions(repoDir), { base: 'main' })).rejects.toThrow(HandledError);
+    expect(git(repoDir, ['branch', '--show-current'])).toBe('feature');
+  });
 });

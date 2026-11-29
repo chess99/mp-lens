@@ -1,16 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { invalidAppJsonField } from './app-json';
 import { logger } from './debug-logger';
+import { HandledError } from './errors';
 import { parseJsonc } from './jsonc';
-
-// Basic validation for app.json content
-function isValidAppJson(content: unknown): boolean {
-  return (
-    typeof content === 'object' &&
-    content !== null &&
-    Array.isArray((content as { pages?: unknown }).pages)
-  );
-}
+import { isPathWithinRoot } from './path-containment';
 
 export interface AppJsonLocation {
   appJsonPath: string;
@@ -59,7 +53,7 @@ function readValidAppJsonAt(appJsonPath: string): boolean {
   }
   try {
     const content = parseJsonc(fs.readFileSync(appJsonPath, 'utf-8'));
-    return isValidAppJson(content);
+    return invalidAppJsonField(content) === undefined;
   } catch {
     return false;
   }
@@ -77,6 +71,17 @@ function detectFromProjectConfig(projectRoot: string): AppJsonLocation | null {
       if (typeof parsed?.miniprogramRoot === 'string' && parsed.miniprogramRoot.trim()) {
         const candidateRoot = path.resolve(projectRoot, parsed.miniprogramRoot.trim());
         const candidateAppJson = path.join(candidateRoot, 'app.json');
+        if (fs.existsSync(candidateAppJson)) {
+          const realProjectRoot = fs.realpathSync(projectRoot);
+          if (
+            !isPathWithinRoot(realProjectRoot, fs.realpathSync(candidateRoot)) ||
+            !isPathWithinRoot(realProjectRoot, fs.realpathSync(candidateAppJson))
+          ) {
+            throw new HandledError(
+              `${configFileName} 的 miniprogramRoot 指向项目外部，请用 -p 显式指定小程序项目目录。`,
+            );
+          }
+        }
         if (readValidAppJsonAt(candidateAppJson)) {
           const displayRoot = toDisplayPath(projectRoot, candidateRoot) || '.';
           const displayEntry = toDisplayPath(projectRoot, candidateAppJson);
@@ -89,6 +94,9 @@ function detectFromProjectConfig(projectRoot: string): AppJsonLocation | null {
         }
       }
     } catch (error: unknown) {
+      if (error instanceof HandledError) {
+        throw error;
+      }
       const msg = error instanceof Error ? error.message : String(error);
       logger.debug(`读取或解析 ${configFileName} 失败: ${msg}`);
     }
@@ -144,7 +152,7 @@ export function detectAppJsonConfig(
           try {
             const contentStr = fs.readFileSync(fullPath, 'utf-8');
             const content = parseJsonc(contentStr);
-            if (isValidAppJson(content)) {
+            if (invalidAppJsonField(content) === undefined) {
               logger.debug(`Found valid app.json at: ${relativePath}`);
               foundAppJsons.push({
                 appJsonPath: fullPath, // Absolute path

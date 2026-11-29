@@ -1,4 +1,6 @@
 import * as path from 'path';
+import { Glob, Ignore, IgnoreLike } from 'glob';
+import { isPathWithinRoot } from './path-containment';
 
 /**
  * 判断来自默认配置或 .gitignore 的排除模式是否覆盖了 miniappRoot 自身或其祖先目录
@@ -19,36 +21,32 @@ export function doesPatternExcludePathPrefix(pattern: string, relMiniapp: string
 }
 
 /**
- * 将相对排除模式同时锚定到 projectRoot 与 scanRoot，避免在子目录扫描时失效
+ * 在项目与小程序各自的根目录下解释相对规则，子目录扫描沿用相同基准。
  */
-export function buildScopedIgnorePatterns(
+export function buildScopedIgnore(
   projectRoot: string,
-  scanRoot: string,
+  miniappRoot: string,
   excludePatterns: string[],
-): string[] {
-  const resolvedProjectRoot = path.resolve(projectRoot);
-  const resolvedScanRoot = path.resolve(scanRoot);
-  const result = new Set<string>();
-
-  for (const rawPattern of excludePatterns) {
-    if (!rawPattern) {
-      continue;
-    }
-    const norm = rawPattern.replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!norm) {
-      continue;
-    }
-
-    if (path.isAbsolute(norm) || norm.startsWith('**/')) {
-      result.add(norm);
-      continue;
-    }
-
-    result.add(path.join(resolvedProjectRoot, norm).replace(/\\/g, '/'));
-    if (resolvedScanRoot !== resolvedProjectRoot) {
-      result.add(path.join(resolvedScanRoot, norm).replace(/\\/g, '/'));
-    }
+  scanRoot = miniappRoot,
+): IgnoreLike {
+  const roots = [...new Set([path.resolve(projectRoot), path.resolve(miniappRoot)])];
+  const patterns = excludePatterns.filter(Boolean).map((pattern) => pattern.replace(/\\/g, '/'));
+  const scopes = roots.map((cwd) => ({ cwd, patterns }));
+  if (!roots.some((root) => isPathWithinRoot(root, scanRoot))) {
+    // A user can explicitly select a directory outside the project for purgewxss.
+    scopes.push({ cwd: scanRoot, patterns: patterns.filter((pattern) => pattern.startsWith('**/')) });
   }
-
-  return Array.from(result);
+  const matchers = scopes.map(({ cwd, patterns: scopedPatterns }) => {
+    const { scurry, nocase } = new Glob('.', { cwd });
+    const scope = scurry.cwd;
+    return { scope, ignore: new Ignore(scopedPatterns, { nocase }, scope) };
+  });
+  return {
+    ignored: (candidate) =>
+      matchers.some(({ scope, ignore }) => ignore.ignored(scope.resolve(candidate.fullpath()))),
+    childrenIgnored: (candidate) =>
+      matchers.some(({ scope, ignore }) =>
+        ignore.childrenIgnored(scope.resolve(candidate.fullpath())),
+      ),
+  };
 }

@@ -11,7 +11,7 @@ import {
 import { initializeCommandContext } from '../../utils/command-init';
 import { logger } from '../../utils/debug-logger';
 import { HandledError } from '../../utils/errors';
-import { buildScopedIgnorePatterns } from '../../utils/exclude-patterns';
+import { buildScopedIgnore } from '../../utils/exclude-patterns';
 import { PathResolver } from '../../utils/path-resolver';
 import { resolveCommandTargetPath } from '../../utils/target-path';
 import { analyzeWxmlForPurge, WxmlPurgeAnalysisResult } from './analyzeWxmlForPurge';
@@ -31,23 +31,15 @@ async function performPurge(
   let wxssFilesToProcess: string[] = [];
 
   const scanDirectoryForWxss = async (dirPath: string): Promise<string[]> => {
-    const pattern = path.join(dirPath, '**/*.wxss').replace(/\\/g, '/');
-
-    const scopedExcludes = buildScopedIgnorePatterns(
-      projectRoot,
-      scanRoot,
-      context.excludePatterns || [],
-    );
-    const ignorePatterns = [
+    const excludes = [
       '**/node_modules/**',
       '**/iconfont.wxss',
       '**/custom-theme.wxss',
-      ...scopedExcludes,
+      ...(context.excludePatterns || []),
     ];
-
     try {
-      return await glob(pattern, {
-        ignore: ignorePatterns,
+      return await glob('**/*.wxss', {
+        ignore: buildScopedIgnore(projectRoot, scanRoot, excludes, dirPath),
         nodir: true,
         absolute: true,
         cwd: dirPath,

@@ -84,7 +84,7 @@ program
   .option('--trace', '启用最详细的日志输出 (等同于 --verbose-level 3)')
   .option('--config <path>', '指定配置文件的路径')
   .option('--miniapp-root <path>', '指定小程序代码所在的子目录（相对于项目根目录）')
-  .option('--entry-file <path>', '指定入口文件路径（相对于小程序根目录，默认为app.json）')
+  .option('--entry-file <path>', '指定入口文件（相对于小程序根目录或项目根目录，默认为 app.json）')
   .option(
     '--exclude <pattern>',
     '排除某些文件/目录，支持逗号分隔或重复传入 (覆盖配置文件)',

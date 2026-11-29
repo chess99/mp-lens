@@ -87,6 +87,7 @@ jest.mock('fs', () => ({
       mockFs.dirs.has(normalizedPath)
     );
   }),
+  realpathSync: jest.fn((filePath: string) => path.resolve(filePath)),
 }));
 
 // Mock the logger to prevent console spam during tests

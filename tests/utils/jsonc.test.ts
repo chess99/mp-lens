@@ -39,4 +39,9 @@ describe('jsonc utilities', () => {
     expect(() => parseJsonc('{ invalid json')).toThrow(SyntaxError);
     expect(stripJsonCommentsAndTrailingCommas('{"a": [1,]}')).toBe('{"a": [1]}');
   });
+
+  it.each(['{"flag":true} /* missing end', '{"flag":tr/* comment */ue}', '{"items":[,]}'])(
+    'rejects malformed JSONC: %s',
+    (content) => expect(() => parseJsonc(content)).toThrow(SyntaxError),
+  );
 });

@@ -118,17 +118,17 @@ function getHeadCommitSha(projectRoot: string): string {
 }
 
 /**
- * 检查分支或提交是否存在
+ * 将分支、标签或相对引用固定到提交 SHA
  */
-export function branchOrCommitExists(projectRoot: string, ref: string): boolean {
+export function resolveCommit(projectRoot: string, ref: string): string | null {
   try {
-    execFileSync('git', ['rev-parse', '--verify', ref], {
+    return execFileSync('git', ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], {
       cwd: projectRoot,
-      stdio: 'ignore',
-    });
-    return true;
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -138,7 +138,7 @@ export function branchOrCommitExists(projectRoot: string, ref: string): boolean 
 function checkoutBranch(projectRoot: string, ref: string): void {
   try {
     logger.info(`正在切换到: ${ref}`);
-    execFileSync('git', ['checkout', ref], {
+    execFileSync('git', ['checkout', '--no-overwrite-ignore', ref], {
       cwd: projectRoot,
       encoding: 'utf8',
       stdio: 'pipe',
@@ -162,14 +162,16 @@ function checkoutBranch(projectRoot: string, ref: string): void {
 export class GitSwitchManager {
   private projectRoot: string;
   private originalBranch: string;
-  private currentBranchName: string; // Tracks the branch currently checked out by the manager
-  private hasSwitched: boolean = false;
+  readonly originalCommit: string;
+  private currentRef: string;
+  private checkoutAttempted = false;
 
   constructor(projectRoot: string) {
     this.projectRoot = projectRoot;
     const branch = getCurrentBranch(projectRoot);
-    this.originalBranch = branch === 'HEAD' ? getHeadCommitSha(projectRoot) : branch;
-    this.currentBranchName = this.originalBranch;
+    this.originalCommit = getHeadCommitSha(projectRoot);
+    this.originalBranch = branch === 'HEAD' ? this.originalCommit : branch;
+    this.currentRef = this.originalBranch;
   }
 
   /**
@@ -180,42 +182,33 @@ export class GitSwitchManager {
   }
 
   /**
-   * 获取当前 GitSwitchManager 检出的分支名
+   * 切换到已解析的提交
    */
-  getCurrentBranch(): string {
-    return this.currentBranchName;
-  }
-
-  /**
-   * 切换到目标分支或提交
-   */
-  switchTo(target: string): void {
-    if (
-      target === this.currentBranchName ||
-      (target === 'HEAD' && this.currentBranchName === this.originalBranch && !this.hasSwitched)
-    ) {
-      logger.info(`目标 ${target} 与当前分支 ${this.currentBranchName} 相同，无需切换`);
+  switchTo(commit: string): void {
+    if (commit === this.currentRef) {
       return;
     }
 
-    if (!branchOrCommitExists(this.projectRoot, target)) {
-      throw new HandledError(`分支或提交 '${target}' 不存在`);
-    }
-
-    checkoutBranch(this.projectRoot, target);
-    this.currentBranchName = target; // Update current branch after successful checkout
-    this.hasSwitched = true;
+    this.checkoutAttempted = true;
+    checkoutBranch(this.projectRoot, commit);
+    this.currentRef = commit;
   }
 
   /**
    * 恢复到原始分支
    */
   restore(): void {
-    if (this.hasSwitched && this.currentBranchName !== this.originalBranch) {
+    if (!this.checkoutAttempted) {
+      return;
+    }
+    // checkout 可能已切换工作树，随后才由 post-checkout hook 返回失败。
+    const branch = getCurrentBranch(this.projectRoot);
+    const currentRef = branch === 'HEAD' ? getHeadCommitSha(this.projectRoot) : branch;
+    if (currentRef !== this.originalBranch) {
       logger.info(`恢复到原始分支: ${this.originalBranch}`);
       checkoutBranch(this.projectRoot, this.originalBranch);
-      this.currentBranchName = this.originalBranch;
-      this.hasSwitched = false; // Reset switch status after restoring
     }
+    this.currentRef = this.originalBranch;
+    this.checkoutAttempted = false;
   }
 }

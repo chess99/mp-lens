@@ -329,6 +329,8 @@ describe('PurgeWXSS Command Integration Tests', () => {
         await purgewxss(opts, 'pages', { write: true });
         expect(fs.readFileSync(activeWxss, 'utf-8')).not.toContain('.unused');
         expect(fs.readFileSync(legacyWxss, 'utf-8')).toContain('.unused');
+        await purgewxss({ ...opts, exclude: ['**/legacy/**'] }, 'pages/legacy', { write: true });
+        expect(fs.readFileSync(legacyWxss, 'utf-8')).toContain('.unused');
       } finally {
         fs.rmSync(isolatedRoot, { recursive: true, force: true });
       }

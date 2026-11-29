@@ -1,17 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigFileOptions } from '../types/command-options';
+import { invalidAppJsonField, isPlainObject, isStringArray } from './app-json';
 import { logger } from './debug-logger';
 import { HandledError } from './errors';
 import { parseJsonc } from './jsonc';
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
-}
 
 function validateConfigObject(raw: unknown, filePath: string): ConfigFileOptions {
   if (!isPlainObject(raw)) {
@@ -33,8 +26,11 @@ function validateConfigObject(raw: unknown, filePath: string): ConfigFileOptions
   if (raw.essentialFiles !== undefined && !isStringArray(raw.essentialFiles)) {
     throw new HandledError(`配置文件字段 'essentialFiles' 类型无效，应为字符串数组 (${filePath})`);
   }
-  if (raw.appJsonContent !== undefined && !isPlainObject(raw.appJsonContent)) {
-    throw new HandledError(`配置文件字段 'appJsonContent' 类型无效，应为对象 (${filePath})`);
+  if (raw.appJsonContent !== undefined) {
+    const invalidField = invalidAppJsonField(raw.appJsonContent);
+    if (invalidField) {
+      throw new HandledError(`配置文件字段 'appJsonContent.${invalidField}' 无效 (${filePath})`);
+    }
   }
   if (raw.aliases !== undefined) {
     if (!isPlainObject(raw.aliases)) {

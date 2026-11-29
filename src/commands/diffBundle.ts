@@ -10,11 +10,11 @@ import { logger } from '../utils/debug-logger';
 import { HandledError } from '../utils/errors';
 import { IMAGE_FILE_TYPES } from '../utils/filetypes';
 import {
-  branchOrCommitExists,
   getDefaultBranch,
   GitSwitchManager,
   isGitRepository,
   isWorkingDirectoryClean,
+  resolveCommit,
 } from '../utils/git-helper';
 
 interface PackageAnalysisResult {
@@ -140,37 +140,45 @@ export async function diffBundle(
   let targetSizes: PackageAnalysisResult;
 
   const gitManager = new GitSwitchManager(projectRoot);
+  const baseCommit = resolveCommit(projectRoot, baseRef);
+  if (!baseCommit) {
+    throw new HandledError(`基准提交或分支 '${baseRef}' 不存在。`);
+  }
+  const useWorkingTree = targetRef === 'HEAD' || targetRef === gitManager.getOriginalBranch();
+  const targetCommit = useWorkingTree
+    ? gitManager.originalCommit
+    : resolveCommit(projectRoot, targetRef);
+  if (!targetCommit) {
+    throw new HandledError(`目标提交或分支 '${targetRef}' 不存在。`);
+  }
+  const useSameWorkingTree =
+    useWorkingTree && (baseRef === targetRef || baseRef === gitManager.getOriginalBranch());
+
   let primaryError: unknown;
   let restoreError: unknown;
 
   try {
     // --- Analyze Target ---
-    if (targetRef !== 'HEAD' && targetRef !== gitManager.getOriginalBranch()) {
+    if (!useWorkingTree) {
       if (!isWorkingDirectoryClean(projectRoot)) {
         throw new HandledError('工作区不干净，请提交或暂存更改后再切换到其他提交进行对比。');
       }
-      if (!branchOrCommitExists(projectRoot, targetRef)) {
-        throw new HandledError(`目标提交或分支 '${targetRef}' 不存在。`);
-      }
       logger.info(`准备分析目标: ${targetRef}`);
-      gitManager.switchTo(targetRef);
+      gitManager.switchTo(targetCommit);
     } else {
       logger.info(`直接分析当前状态作为目标 (${targetRef})`);
     }
     targetSizes = await getProjectPackageSizes(cliOptions, projectRoot);
 
     // --- Analyze Base ---
-    if (baseRef !== gitManager.getCurrentBranch()) {
+    if (baseCommit !== targetCommit || (useWorkingTree && !useSameWorkingTree)) {
       if (!isWorkingDirectoryClean(projectRoot)) {
         throw new HandledError(
           '工作区不干净，请提交或暂存更改 (例如 git stash) 后再切换到基准分支进行对比。',
         );
       }
-      if (!branchOrCommitExists(projectRoot, baseRef)) {
-        throw new HandledError(`基准提交或分支 '${baseRef}' 不存在。`);
-      }
       logger.info(`准备分析基准: ${baseRef}`);
-      gitManager.switchTo(baseRef);
+      gitManager.switchTo(baseCommit);
     }
     baseSizes = await getProjectPackageSizes(cliOptions, projectRoot);
   } catch (error) {

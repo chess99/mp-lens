@@ -2,11 +2,11 @@ import * as fs from 'fs';
 import * as glob from 'glob';
 import * as path from 'path';
 import { AnalyzerOptions } from '../types/command-options';
+import { invalidAppJsonField } from '../utils/app-json';
 import { logger } from '../utils/debug-logger';
 import { HandledError } from '../utils/errors';
-import { buildScopedIgnorePatterns } from '../utils/exclude-patterns';
+import { buildScopedIgnore } from '../utils/exclude-patterns';
 import { IMAGE_FILE_TYPES, MINI_PROGRAM_FILE_TYPES } from '../utils/filetypes';
-import { isPathWithinRoot } from '../utils/path-containment';
 import { findPureAmbientDeclarationFiles } from '../utils/typescript-helper';
 import { GraphLink, ProjectStructure } from './project-structure';
 import { ProjectStructureBuilder } from './project-structure-builder';
@@ -116,13 +116,12 @@ function findAllFiles(
     return [];
   }
   const globPattern = `**/*.{${safeFileTypes.join(',')}}`;
-  const scopedIgnorePatterns = buildScopedIgnorePatterns(projectRoot, scanRoot, excludePatterns);
 
   // Centralize ignore patterns: rely solely on excludePatterns passed from context
   const globOptions = {
     cwd: scanRoot,
     absolute: true,
-    ignore: scopedIgnorePatterns,
+    ignore: buildScopedIgnore(projectRoot, scanRoot, excludePatterns),
     nodir: true,
     dot: true, // Include hidden files/folders if not excluded
   };
@@ -174,11 +173,17 @@ export async function analyzeProject(
     logger.error(errorMsg);
     throw new HandledError(errorMsg);
   }
+  const invalidField = invalidAppJsonField(appJsonContent);
+  if (invalidField) {
+    throw new HandledError(`分析失败: app.json 的 '${invalidField}' 字段无效。`);
+  }
 
   // --- Initial File Scan (scoped to miniappRoot) --- //
   const scanRoot = miniappRoot ? path.resolve(projectRoot, miniappRoot) : projectRoot;
   const fileTypes = [...MINI_PROGRAM_FILE_TYPES, ...IMAGE_FILE_TYPES];
   const allFoundFiles = findAllFiles(projectRoot, scanRoot, fileTypes, excludePatterns);
+  // 依赖解析仍可追踪排除项或目录外文件，删除候选只来自初始扫描。
+  const cleanupCandidates = new Set(allFoundFiles);
   if (allFoundFiles.length === 0) {
     // If no files found, analysis will be based solely on appJsonContent
     logger.warn('在指定的 miniappRoot 目录中未找到匹配的文件。');
@@ -249,7 +254,7 @@ export async function analyzeProject(
   const unusedFiles = findUnusedFiles(
     projectStructure,
     projectRoot,
-    scanRoot,
+    cleanupCandidates,
     reachableNodeIds, // <-- Pass calculated reachable nodes
     includeAssets,
   );
@@ -268,7 +273,7 @@ export async function analyzeProject(
 function findUnusedFiles(
   structure: ProjectStructure,
   projectRoot: string,
-  scanRoot: string,
+  cleanupCandidates: Set<string>,
   reachableNodeIds: Set<string>, // <-- Receive reachable nodes
   includeAssets: boolean = false,
 ): string[] {
@@ -277,7 +282,7 @@ function findUnusedFiles(
   const unusedModuleNodes = allModuleNodes.filter((node) => !reachableNodeIds.has(node.id));
   let unusedFiles = unusedModuleNodes
     .map((node) => node.properties?.absolutePath as string | undefined)
-    .filter((filePath): filePath is string => !!filePath && isPathWithinRoot(scanRoot, filePath));
+    .filter((filePath): filePath is string => !!filePath && cleanupCandidates.has(filePath));
 
   // --- Step 2: Filter out asset files unless includeAssets is true --- //
   if (!includeAssets) {

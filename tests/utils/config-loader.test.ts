@@ -397,6 +397,8 @@ describe('ConfigLoader', () => {
     { aliases: [] },
     { miniappRoot: 123 },
     { includeAssets: 'yes' },
+    { appJsonContent: { pages: 'pages/index' } },
+    { appJsonContent: { pages: [], subPackages: [{ root: 'sub', pages: [1] }] } },
   ])('should throw HandledError when known config field has invalid type: %j', async (badObj) => {
     const configPath = 'bad-fields.json';
     const fullConfigPath = actualPath.resolve(projectRoot, configPath);

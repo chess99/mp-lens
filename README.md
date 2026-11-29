@@ -62,7 +62,7 @@ mp-lens clean --write
 
 - `-p, --project <路径>`: 指定项目的根目录 (默认: 当前执行命令的目录)。
 - `--miniapp-root <路径>`: 指定小程序代码所在的子目录（相对于项目根目录）。如果未指定，工具会自动读取 `project.private.config.json` / `project.config.json` 中的 `miniprogramRoot`，或扫描 `app.json`（如 `src`、`miniprogram`）。
-- `--entry-file <路径>`: 指定入口文件路径（相对于 `miniappRoot`，默认为 `app.json`）。
+- `--entry-file <路径>`: 指定入口文件。已配置小程序根目录时，路径相对于该目录。否则路径相对于项目根目录，并以入口文件所在目录作为小程序根目录。默认入口为 `app.json`。
 - `--config <路径>`: 指定配置文件的路径（显式指定时若文件不存在或解析失败将直接报错退出）。
 - `--exclude <Glob模式>`: 用于排除文件/目录的 Glob 模式，支持逗号分隔或重复传入。
 - `--essential-files <文件1,...>`: 指定应被视为"必要"的文件路径（相对于 `miniappRoot`），这些文件不会被报告为未使用。
@@ -76,6 +76,8 @@ mp-lens clean --write
 ### `clean` - 分析并移除未使用的文件
 
 **⚠️ 警告：此命令会修改或删除您的文件，请务必谨慎操作！**
+
+`clean` 只在所选小程序目录内查找可删除的文件。找到多个入口时，请用 `--miniapp-root <目录>` 选定小程序。
 
 **用法示例:**
 
@@ -173,7 +175,7 @@ mp-lens diff --base main --target HEAD
 - `--base <分支/提交>`: 指定对比的基准版本 (默认: 自动检测仓库默认分支)。
 - `--target <分支/提交>`: 指定对比的目标版本 (默认: `HEAD`)。
 
-> 提示：如需切换分支进行对比，请先保持 Git 工作区干净（提交或 `git stash`）。
+> 如需切换 Git 版本进行对比，请先提交更改或使用 `git stash`。若切换会覆盖被 Git 忽略的本地文件，命令会报错。
 
 ### `cpd` - 代码重复检测 (Copy-Paste Detection)
 
