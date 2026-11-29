@@ -10,6 +10,7 @@ import {
   COMPONENT_IMPLEMENTATION_FILE_TYPES,
 } from '../utils/filetypes';
 import { generateNodeIdAndLabel } from '../utils/id-helper';
+import { parseJsonc } from '../utils/jsonc';
 import { isPathWithinRoot } from '../utils/path-containment';
 import { PathResolver } from '../utils/path-resolver';
 import { GraphLink, GraphNode, LinkType, NodeType, ProjectStructure } from './project-structure';
@@ -316,7 +317,7 @@ export class ProjectStructureBuilder {
 
     try {
       const content = fs.readFileSync(jsonPath, 'utf-8');
-      const jsonContent = JSON.parse(content);
+      const jsonContent = parseJsonc<Record<string, unknown>>(content);
 
       logger.verbose(`Parsing components for: ${ownerId} from ${jsonPath}`);
       const componentDir = path.dirname(jsonPath);

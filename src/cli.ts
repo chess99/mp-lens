@@ -8,7 +8,8 @@ import { graph } from './commands/graph';
 import { lint } from './commands/lint';
 import { purgewxss } from './commands/purgewxss';
 import { extractSafeErrorMeta, inferIssueType, shutdownTelemetry, telemetry } from './telemetry';
-import { GlobalCliOptions } from './types/command-options';
+import { CmdCleanOptions, CmdGraphOptions, GlobalCliOptions } from './types/command-options';
+import { splitExcludePatterns } from './utils/cli-args';
 import { logger, LogLevel } from './utils/debug-logger';
 import { HandledError } from './utils/errors';
 import { checkForUpdates } from './utils/version-check';
@@ -86,8 +87,8 @@ program
   .option('--entry-file <path>', '指定入口文件路径（相对于小程序根目录，默认为app.json）')
   .option(
     '--exclude <pattern>',
-    '排除某些文件/目录 (覆盖配置文件)',
-    (value: string, previous: string[]) => (previous ?? []).concat([value]),
+    '排除某些文件/目录，支持逗号分隔或重复传入 (覆盖配置文件)',
+    (value: string, previous: string[]) => (previous ?? []).concat(splitExcludePatterns(value)),
   )
   .option('--essential-files <files>', '指定视为必要的文件，用逗号分隔 (覆盖配置文件)')
   .option('--include-assets', '在分析和清理中包含图片等资源文件 (默认不包含)', false)
@@ -145,20 +146,41 @@ function withTelemetryAction<T>(
   };
 }
 
+function withOptionalProjectArg<TOptions>(
+  handler: (cliOptions: GlobalCliOptions, cmdOptions: TOptions) => Promise<void>,
+) {
+  return async (
+    cliOptions: GlobalCliOptions,
+    positionalProject: string | undefined,
+    cmdOptions: TOptions,
+  ): Promise<void> => {
+    if (positionalProject) {
+      if (program.getOptionValueSource('project') === 'cli') {
+        throw new HandledError(
+          '不能同时指定 --project/-p 选项和位置路径参数，请只使用其中一种方式。',
+        );
+      }
+      await handler({ ...cliOptions, project: positionalProject }, cmdOptions);
+      return;
+    }
+    await handler(cliOptions, cmdOptions);
+  };
+}
+
 // graph command
 program
-  .command('graph')
+  .command('graph [project]')
   .description('生成依赖关系图的可视化文件')
   .option('-f, --format <format>', '输出格式 (html|json)', 'html')
   .option('-o, --output <file>', '保存图文件的路径')
-  .action(withTelemetryAction('graph', graph));
+  .action(withTelemetryAction('graph', withOptionalProjectArg<CmdGraphOptions>(graph)));
 
 // clean command
 program
-  .command('clean')
+  .command('clean [project]')
   .description('分析项目并删除未使用的文件。默认会先列出文件并提示确认。')
   .option('--write', '实际写入更改（删除文件）', false)
-  .action(withTelemetryAction('clean', clean));
+  .action(withTelemetryAction('clean', withOptionalProjectArg<CmdCleanOptions>(clean)));
 
 // lint command
 program
@@ -170,7 +192,7 @@ program
 program
   .command('purgewxss [wxss-file-path]')
   .description(
-    '分析 WXML/WXSS 并使用 PurgeCSS 移除未使用的 CSS。未指定路径则处理项目中所有 .wxss 文件。',
+    '分析 WXML/WXSS 并使用 PurgeCSS 移除未使用的 CSS。可指定 .wxss 文件或目录，未指定则处理整个项目。',
   )
   .option('--write', '实际写入对 WXSS 文件的更改。')
   .action(withTelemetryAction('purgewxss', purgewxss));

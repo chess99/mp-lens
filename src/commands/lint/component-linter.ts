@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logger } from '../../utils/debug-logger';
+import { parseJsonc } from '../../utils/jsonc';
 import { filterStandardWxmlTags } from './standard-wxml-tags';
 import { LintIssue } from './types';
 
@@ -31,7 +32,11 @@ export function lintComponentUsage(
   try {
     // Read and parse JSON file
     const jsonContent = fs.readFileSync(jsonFilePath, 'utf-8');
-    const jsonData = JSON.parse(jsonContent);
+    const jsonData = parseJsonc<{
+      usingComponents?: Record<string, string>;
+      componentGenerics?: Record<string, string>;
+      componentPlaceholder?: Record<string, string>;
+    }>(jsonContent);
 
     // Extract using components
     const localUsingComponents = jsonData.usingComponents || {};

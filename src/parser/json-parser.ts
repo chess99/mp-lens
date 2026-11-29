@@ -1,4 +1,5 @@
 import { logger } from '../utils/debug-logger';
+import { parseJsonc } from '../utils/jsonc';
 import { extractJsonDependencies } from './json-dependencies';
 
 export class JSONParser {
@@ -8,7 +9,7 @@ export class JSONParser {
 
   async parse(content: string, filePath: string): Promise<string[]> {
     try {
-      const jsonContent = JSON.parse(content);
+      const jsonContent = parseJsonc<Record<string, unknown>>(content);
       return extractJsonDependencies(jsonContent);
     } catch (e: any) {
       if (e instanceof SyntaxError) {

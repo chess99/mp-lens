@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigFileOptions } from '../types/command-options';
 import { logger } from './debug-logger';
+import { parseJsonc } from './jsonc';
 
 /**
  * Loads the mp-lens specific configuration file (e.g., mp-lens.config.js).
@@ -72,7 +73,7 @@ export class ConfigLoader {
   private static loadJsonConfig(filePath: string): ConfigFileOptions | null {
     try {
       const content = fs.readFileSync(filePath, 'utf-8');
-      return JSON.parse(content);
+      return parseJsonc<ConfigFileOptions>(content);
     } catch (error) {
       logger.error(`解析JSON配置文件失败: ${(error as Error).message}`);
       return null;

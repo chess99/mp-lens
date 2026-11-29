@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigLoader } from './config-loader';
 import { logger } from './debug-logger';
+import { parseJsonc } from './jsonc';
 
 /**
  * 从 tsconfig.json 读取并解析 paths 别名，返回绝对路径数组
@@ -10,9 +11,9 @@ export function loadAliasesFromTsConfig(projectRoot: string): { [key: string]: s
   try {
     const fsPath = path.join(projectRoot, 'tsconfig.json');
     if (!fs.existsSync(fsPath)) return {};
-    const tsconfig = JSON.parse(fs.readFileSync(fsPath, 'utf-8')) as {
+    const tsconfig = parseJsonc<{
       compilerOptions?: { baseUrl?: string; paths?: Record<string, string[]> };
-    };
+    }>(fs.readFileSync(fsPath, 'utf-8'));
     if (!tsconfig.compilerOptions || !tsconfig.compilerOptions.paths) return {};
 
     const tsconfigDir = path.dirname(fsPath);

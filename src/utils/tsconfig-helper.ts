@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logger } from './debug-logger';
+import { parseJsonc } from './jsonc';
 
 // Helper function to recursively find all files in a directory
 function getAllFilesRecursive(dirPath: string, fileList: string[] = []): string[] {
@@ -39,8 +40,10 @@ export function loadTsConfigTypes(projectRoot: string): string[] {
 
   try {
     const tsConfigContent = fs.readFileSync(tsConfigPath, 'utf-8');
-    // Basic JSON parsing, potentially improve with a more robust parser that handles comments
-    const tsConfig = JSON.parse(tsConfigContent);
+    const tsConfig = parseJsonc<{
+      types?: unknown;
+      compilerOptions?: { types?: unknown };
+    }>(tsConfigContent);
 
     // Check root-level 'types' first, then fallback to 'compilerOptions.types'
     let types: string[] | undefined = undefined;

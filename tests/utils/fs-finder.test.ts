@@ -1,6 +1,10 @@
 import * as path from 'path';
 import { logger } from '../../src/utils/debug-logger';
-import { findAppJsonConfig } from '../../src/utils/fs-finder';
+import {
+  detectAppJsonConfig,
+  diagnoseMissingAppJson,
+  findAppJsonConfig,
+} from '../../src/utils/fs-finder';
 
 // Mock the fs module
 // We'll use a simple in-memory representation for files and directories
@@ -282,5 +286,108 @@ describe('findAppJsonConfig', () => {
     });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('读取目录'));
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('EACCES: permission denied'));
+  });
+
+  it('detects miniappRoot from project.config.json even when inside dist/', () => {
+    fs.__setMockFiles({
+      ['/project/project.config.json']: JSON.stringify({
+        miniprogramRoot: 'dist/build/mp-weixin/',
+      }),
+      ['/project/dist/build/mp-weixin/app.json']: JSON.stringify({ pages: ['pages/index'] }),
+    });
+
+    const result = findAppJsonConfig(projectRoot);
+    expect(result).toEqual({
+      appJsonPath: path.resolve(projectRoot, 'dist/build/mp-weixin/app.json'),
+      miniappRoot: path.resolve(projectRoot, 'dist/build/mp-weixin'),
+    });
+  });
+
+  it('prefers project.private.config.json over project.config.json', () => {
+    fs.__setMockFiles({
+      ['/project/project.private.config.json']: JSON.stringify({ miniprogramRoot: 'private-mp/' }),
+      ['/project/project.config.json']: JSON.stringify({ miniprogramRoot: 'public-mp/' }),
+      ['/project/private-mp/app.json']: JSON.stringify({ pages: ['pages/index'] }),
+      ['/project/public-mp/app.json']: JSON.stringify({ pages: ['pages/index'] }),
+    });
+
+    const result = detectAppJsonConfig(projectRoot);
+    expect(result).toEqual({
+      status: 'found',
+      source: 'project-config',
+      location: {
+        appJsonPath: path.resolve(projectRoot, 'private-mp/app.json'),
+        miniappRoot: path.resolve(projectRoot, 'private-mp'),
+      },
+    });
+  });
+
+  it('parses JSONC app.json containing comments and trailing commas', () => {
+    fs.__setMockFiles({
+      ['/project/src/app.json']: `{
+        // 入口页面列表
+        "pages": [
+          "pages/index/index",
+        ],
+      }`,
+    });
+
+    const result = findAppJsonConfig(projectRoot);
+    expect(result).toEqual({
+      appJsonPath: path.resolve(projectRoot, 'src/app.json'),
+      miniappRoot: path.resolve(projectRoot, 'src'),
+    });
+  });
+
+  describe('diagnoseMissingAppJson', () => {
+    it('lists candidate files when detection is ambiguous', () => {
+      const hint = diagnoseMissingAppJson(projectRoot, {
+        status: 'ambiguous',
+        candidates: [
+          {
+            appJsonPath: path.resolve(projectRoot, 'app.json'),
+            miniappRoot: path.resolve(projectRoot),
+          },
+          {
+            appJsonPath: path.resolve(projectRoot, 'src/app.json'),
+            miniappRoot: path.resolve(projectRoot, 'src'),
+          },
+        ],
+      });
+      expect(hint).toContain('发现多个有效的 app.json 文件');
+      expect(hint).toContain('app.json');
+      expect(hint).toContain('src/app.json');
+    });
+
+    it('detects uni-app project and suggests compiled directory if present', () => {
+      fs.__setMockFiles({
+        ['/project/src/pages.json']: '{}',
+        ['/project/src/manifest.json']: '{}',
+        ['/project/dist/build/mp-weixin/app.json']: JSON.stringify({ pages: ['pages/index'] }),
+      });
+
+      const hint = diagnoseMissingAppJson(projectRoot);
+      expect(hint).toContain('uni-app');
+      expect(hint).toContain('dist/build/mp-weixin');
+    });
+
+    it('detects Taro project and guides user to compiled output', () => {
+      fs.__setMockFiles({
+        ['/project/src/app.config.ts']: 'export default {}',
+      });
+
+      const hint = diagnoseMissingAppJson(projectRoot);
+      expect(hint).toContain('Taro');
+      expect(hint).toContain('--miniapp-root');
+    });
+
+    it('suggests compiled output directory when app.json exists in dist/app', () => {
+      fs.__setMockFiles({
+        ['/project/dist/app/app.json']: JSON.stringify({ pages: ['pages/index'] }),
+      });
+
+      const hint = diagnoseMissingAppJson(projectRoot);
+      expect(hint).toContain('dist/app');
+    });
   });
 });

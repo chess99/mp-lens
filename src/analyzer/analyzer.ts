@@ -161,6 +161,7 @@ export async function analyzeProject(
     Object.keys(appJsonContent).length === 0
   ) {
     const errorMsg =
+      options.missingAppJsonHint ||
       '分析失败: 没有找到有效的 app.json 内容。请确保小程序项目根目录中存在 app.json 文件，或通过配置提供 appJsonContent。';
     logger.error(errorMsg);
     throw new HandledError(errorMsg);

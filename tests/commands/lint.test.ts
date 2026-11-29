@@ -397,4 +397,59 @@ describe('Lint Command Integration Tests', () => {
       }
     });
   });
+
+  describe('Path Resolution & Missing Config Propagation', () => {
+    it('resolves relative target path against projectRoot/miniappRoot when cwd differs', async () => {
+      const isolatedRoot = fs.mkdtempSync(path.join(tempDir, 'lint-rel-'));
+      try {
+        fs.mkdirSync(path.join(isolatedRoot, 'miniprogram/pages/home'), { recursive: true });
+        fs.writeFileSync(
+          path.join(isolatedRoot, 'miniprogram/app.json'),
+          JSON.stringify({ pages: ['pages/home/home'] }),
+        );
+        fs.writeFileSync(
+          path.join(isolatedRoot, 'miniprogram/pages/home/home.wxml'),
+          '<view>ok</view>',
+        );
+        fs.writeFileSync(
+          path.join(isolatedRoot, 'miniprogram/pages/home/home.json'),
+          JSON.stringify({ usingComponents: {} }),
+        );
+
+        const consoleSpy = jest.spyOn(console, 'log').mockImplementation();
+        try {
+          await lint(
+            {
+              project: isolatedRoot,
+              miniappRoot: 'miniprogram',
+              verbose: false,
+              verboseLevel: 0,
+            },
+            'pages/home/home.wxml',
+          );
+          const output = consoleSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+          expect(output).toContain('未发现问题');
+        } finally {
+          consoleSpy.mockRestore();
+        }
+      } finally {
+        fs.rmSync(isolatedRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('propagates HandledError instead of succeeding silently when app.json is missing', async () => {
+      const emptyRoot = fs.mkdtempSync(path.join(tempDir, 'lint-empty-'));
+      try {
+        await expect(
+          lint({
+            project: emptyRoot,
+            verbose: false,
+            verboseLevel: 0,
+          }),
+        ).rejects.toThrow(HandledError);
+      } finally {
+        fs.rmSync(emptyRoot, { recursive: true, force: true });
+      }
+    });
+  });
 });

@@ -12,6 +12,7 @@ import { initializeCommandContext } from '../../utils/command-init';
 import { logger } from '../../utils/debug-logger';
 import { HandledError } from '../../utils/errors';
 import { PathResolver } from '../../utils/path-resolver';
+import { resolveCommandTargetPath } from '../../utils/target-path';
 import { analyzeWxmlForPurge, WxmlPurgeAnalysisResult } from './analyzeWxmlForPurge';
 
 async function performPurge(
@@ -28,56 +29,75 @@ async function performPurge(
 
   let wxssFilesToProcess: string[] = [];
 
-  if (wxssFilePathInput) {
-    const absolutePath = path.isAbsolute(wxssFilePathInput)
-      ? wxssFilePathInput
-      : path.resolve(projectRoot, wxssFilePathInput);
-    try {
-      const statResult = await fs.stat(absolutePath);
-      if (!statResult.isFile()) {
-        throw new HandledError(`指定的 WXSS 输入不是一个文件: ${absolutePath}`);
-      }
-    } catch (e: any) {
-      if (e.code === 'ENOENT') {
-        throw new HandledError(`WXSS 文件未找到: ${absolutePath}`);
-      }
-      throw new HandledError(`无法访问 WXSS 文件: ${absolutePath} (${e.message})`);
-    }
-
-    if (path.extname(absolutePath) !== '.wxss') {
-      throw new HandledError(`输入文件不是 .wxss 文件: ${absolutePath}`);
-    }
-    wxssFilesToProcess.push(absolutePath);
-  } else {
-    const pattern = path.join(scanRoot, '**/*.wxss').replace(/\\/g, '/');
+  const scanDirectoryForWxss = async (dirPath: string): Promise<string[]> => {
+    const pattern = path.join(dirPath, '**/*.wxss').replace(/\\/g, '/');
 
     const excludePatterns = context.excludePatterns || [];
     const ignorePatterns = [
-      path.join(scanRoot, 'node_modules/**').replace(/\\/g, '/'),
-      path.join(scanRoot, 'dist/**').replace(/\\/g, '/'),
-      path.join(scanRoot, '**/iconfont.wxss').replace(/\\/g, '/'),
-      path.join(scanRoot, '**/custom-theme.wxss').replace(/\\/g, '/'),
-      ...excludePatterns.map((p) => path.join(scanRoot, p).replace(/\\/g, '/')),
+      path.join(dirPath, 'node_modules/**').replace(/\\/g, '/'),
+      path.join(dirPath, 'dist/**').replace(/\\/g, '/'),
+      path.join(dirPath, '**/iconfont.wxss').replace(/\\/g, '/'),
+      path.join(dirPath, '**/custom-theme.wxss').replace(/\\/g, '/'),
+      ...excludePatterns.map((p) => path.join(dirPath, p).replace(/\\/g, '/')),
     ];
 
     try {
-      wxssFilesToProcess = await glob(pattern, {
+      return await glob(pattern, {
         ignore: ignorePatterns,
         nodir: true,
         absolute: true,
-        cwd: scanRoot,
+        cwd: dirPath,
       });
-    } catch (err: any) {
-      throw new Error(`扫描 WXSS 文件时出错: ${err.message}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`扫描 WXSS 文件时出错: ${msg}`);
     }
+  };
+
+  if (wxssFilePathInput) {
+    const resolvedPath = resolveCommandTargetPath(wxssFilePathInput, projectRoot, scanRoot);
+    if (!resolvedPath) {
+      throw new HandledError(`WXSS 文件未找到: ${wxssFilePathInput}`);
+    }
+
+    try {
+      const statResult = await fs.stat(resolvedPath);
+      if (statResult.isDirectory()) {
+        wxssFilesToProcess = await scanDirectoryForWxss(resolvedPath);
+        if (wxssFilesToProcess.length === 0) {
+          logger.info(chalk.yellow('在指定目录未找到 WXSS 文件 (或所有文件都被忽略)。'));
+          return;
+        }
+        const targetForDisplay = path.relative(projectRoot, resolvedPath) || '.';
+        logger.info(
+          `将在 ${targetForDisplay} 目录中分析 ${wxssFilesToProcess.length} 个 WXSS 文件...`,
+        );
+      } else if (statResult.isFile()) {
+        if (path.extname(resolvedPath) !== '.wxss') {
+          throw new HandledError(`输入文件不是 .wxss 文件: ${resolvedPath}`);
+        }
+        wxssFilesToProcess.push(resolvedPath);
+      } else {
+        throw new HandledError(`指定的 WXSS 输入既不是文件也不是目录: ${resolvedPath}`);
+      }
+    } catch (e: unknown) {
+      if (e instanceof HandledError) {
+        throw e;
+      }
+      const err = e as { code?: string; message?: string };
+      if (err.code === 'ENOENT') {
+        throw new HandledError(`WXSS 文件未找到: ${resolvedPath}`);
+      }
+      throw new HandledError(`无法访问 WXSS 文件: ${resolvedPath} (${err.message || String(e)})`);
+    }
+  } else {
+    wxssFilesToProcess = await scanDirectoryForWxss(scanRoot);
 
     if (wxssFilesToProcess.length === 0) {
       logger.info(chalk.yellow('在指定目录未找到 WXSS 文件 (或所有文件都被忽略)。'));
       return;
     }
-  }
 
-  if (wxssFilesToProcess.length > 0 && !wxssFilePathInput) {
     const rootForDisplay = path.relative(projectRoot, scanRoot) || '.';
     logger.info(`将在 ${rootForDisplay} 目录中分析 ${wxssFilesToProcess.length} 个 WXSS 文件...`);
   }

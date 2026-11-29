@@ -5,7 +5,12 @@ import { MiniProgramAppJson } from '../types/miniprogram';
 import { ConfigLoader } from './config-loader';
 import { logger } from './debug-logger';
 import { HandledError } from './errors';
-import { findAppJsonConfig } from './fs-finder';
+import {
+  AppJsonDetectionDetails,
+  detectAppJsonConfig,
+  diagnoseMissingAppJson,
+} from './fs-finder';
+import { parseJsonc } from './jsonc';
 import { loadTsConfigTypes } from './tsconfig-helper';
 
 // Define the structure of the initialized context returned
@@ -14,6 +19,7 @@ interface CommandExecutionContext {
   miniappRoot: string;
   appJsonPath: string;
   appJsonContent: MiniProgramAppJson;
+  missingAppJsonHint?: string;
   excludePatterns: string[];
   essentialFiles: string[];
   includeAssets: boolean;
@@ -65,14 +71,15 @@ export async function initializeCommandContext(
   }
 
   // --- Start: Auto-detection logic ---
+  let appJsonDetection: AppJsonDetectionDetails | undefined;
   if (!mergedConfig.miniappRoot && !mergedConfig.appJsonPath) {
     logger.debug('miniappRoot and appJsonPath not specified, attempting auto-detection...');
-    const detectedConfig = findAppJsonConfig(projectRoot);
+    appJsonDetection = detectAppJsonConfig(projectRoot);
 
-    if (detectedConfig && detectedConfig !== 'ambiguous') {
-      mergedConfig.miniappRoot = detectedConfig.miniappRoot;
-      mergedConfig.appJsonPath = detectedConfig.appJsonPath;
-    } else if (detectedConfig === 'ambiguous') {
+    if (appJsonDetection.status === 'found') {
+      mergedConfig.miniappRoot = appJsonDetection.location.miniappRoot;
+      mergedConfig.appJsonPath = appJsonDetection.location.appJsonPath;
+    } else if (appJsonDetection.status === 'ambiguous') {
       logger.debug(
         'Auto-detection resulted in ambiguity, leaving miniappRoot and appJsonPath undefined.',
       );
@@ -109,6 +116,7 @@ export async function initializeCommandContext(
     projectRoot,
     fileConfig?.exclude,
     cliOptions.exclude,
+    miniappRoot,
   );
 
   // Essential files: use the fully merged result from processEssentialFiles
@@ -127,11 +135,17 @@ export async function initializeCommandContext(
     fileConfig?.appJsonContent,
   );
 
+  const missingAppJsonHint =
+    !appJsonContent || Object.keys(appJsonContent).length === 0
+      ? diagnoseMissingAppJson(projectRoot, appJsonDetection)
+      : undefined;
+
   return {
     projectRoot,
     miniappRoot,
     appJsonPath: resolvedAppJsonPath,
     appJsonContent,
+    missingAppJsonHint,
     excludePatterns,
     essentialFiles,
     includeAssets,
@@ -230,7 +244,7 @@ function resolveAppJson(
       appJsonPath = potentialPath;
       try {
         const content = fs.readFileSync(appJsonPath, 'utf-8');
-        effectiveAppJsonContent = JSON.parse(content);
+        effectiveAppJsonContent = parseJsonc<MiniProgramAppJson>(content);
         return { appJsonPath, appJsonContent: effectiveAppJsonContent };
       } catch (error) {
         logger.error(`Failed to read or parse custom entry file ${appJsonPath}:`, error);
@@ -250,7 +264,7 @@ function resolveAppJson(
     appJsonPath = defaultAppJsonPath;
     try {
       const content = fs.readFileSync(appJsonPath, 'utf-8');
-      effectiveAppJsonContent = JSON.parse(content);
+      effectiveAppJsonContent = parseJsonc<MiniProgramAppJson>(content);
     } catch (error) {
       logger.error(`Failed to read or parse default app.json ${appJsonPath}:`, error);
       throw new HandledError(`Failed to process default app.json: ${appJsonPath}`);
@@ -270,9 +284,9 @@ function loadAliasesFromTsConfig(projectRoot: string): { [key: string]: string[]
   try {
     const fsPath = path.join(projectRoot, 'tsconfig.json');
     if (!fs.existsSync(fsPath)) return {};
-    const tsconfig = JSON.parse(fs.readFileSync(fsPath, 'utf-8')) as {
+    const tsconfig = parseJsonc<{
       compilerOptions?: { baseUrl?: string; paths?: Record<string, string[]> };
-    };
+    }>(fs.readFileSync(fsPath, 'utf-8'));
     if (!tsconfig.compilerOptions || !tsconfig.compilerOptions.paths) return {};
 
     const tsconfigDir = path.dirname(fsPath);
@@ -347,15 +361,36 @@ const DEFAULT_EXCLUDE_PATTERNS = [
   '.editorconfig',
 ];
 
+function doesPatternExcludePathPrefix(pattern: string, relMiniapp: string): boolean {
+  if (!relMiniapp || relMiniapp === '.' || relMiniapp.startsWith('..')) {
+    return false;
+  }
+  const normalizedPattern = pattern.replace(/\\/g, '/').replace(/^\.\//, '');
+  const base = normalizedPattern
+    .replace(/^\*\*\//, '')
+    .replace(/\/\*\*$/, '')
+    .replace(/\/$/, '');
+  if (!base || base.includes('*')) {
+    return false;
+  }
+  return relMiniapp === base || relMiniapp.startsWith(`${base}/`);
+}
+
 function buildExcludePatterns(
   projectRoot: string,
   configExclude?: string[],
   cliExclude?: string[],
+  miniappRoot?: string,
 ): string[] {
+  const relMiniapp = miniappRoot
+    ? path.relative(projectRoot, miniappRoot).replace(/\\/g, '/')
+    : '';
   const gitignore = loadGitignoreExcludes(projectRoot);
+  const autoExcludes = [...DEFAULT_EXCLUDE_PATTERNS, ...gitignore].filter(
+    (pattern) => !doesPatternExcludePathPrefix(pattern, relMiniapp),
+  );
   const parts = [
-    ...DEFAULT_EXCLUDE_PATTERNS,
-    ...gitignore,
+    ...autoExcludes,
     ...(Array.isArray(configExclude) ? configExclude : []),
     ...(Array.isArray(cliExclude) ? cliExclude : []),
   ];

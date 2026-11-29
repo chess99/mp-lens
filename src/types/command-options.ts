@@ -77,6 +77,7 @@ export interface AnalyzerOptions {
   essentialFiles?: string[];
   appJsonPath: string;
   appJsonContent?: MiniProgramAppJson;
+  missingAppJsonHint?: string;
   includeAssets?: boolean;
   aliases?: {
     [key: string]: string | string[];

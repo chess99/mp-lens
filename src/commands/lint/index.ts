@@ -7,7 +7,9 @@ import { initializeCommandContext } from '../../utils/command-init';
 import { logger } from '../../utils/debug-logger';
 import { HandledError } from '../../utils/errors';
 import { generateNodeIdAndLabel } from '../../utils/id-helper';
+import { parseJsonc } from '../../utils/jsonc';
 import { PathResolver } from '../../utils/path-resolver';
+import { resolveCommandTargetPath } from '../../utils/target-path';
 import { analyzeWxmlTags } from './analyzeWxmlTags';
 import { lintComponentUsage } from './component-linter';
 import { LintResult } from './types';
@@ -22,12 +24,12 @@ import { LintResult } from './types';
 async function readGlobalComponents(
   pathResolver: PathResolver,
   miniappRoot: string,
+  resolvedAppJsonPath?: string,
 ): Promise<Record<string, string>> {
   try {
-    const appJsonPath = path.join(
-      miniappRoot ? miniappRoot : pathResolver['projectRoot'],
-      'app.json',
-    );
+    const appJsonPath =
+      resolvedAppJsonPath ||
+      path.join(miniappRoot ? miniappRoot : pathResolver['projectRoot'], 'app.json');
 
     if (!fs.existsSync(appJsonPath)) {
       logger.warn('Could not find app.json in miniapp root');
@@ -35,7 +37,7 @@ async function readGlobalComponents(
     }
 
     const appJsonContent = fs.readFileSync(appJsonPath, 'utf-8');
-    const appJson = JSON.parse(appJsonContent);
+    const appJson = parseJsonc<{ usingComponents?: Record<string, string> }>(appJsonContent);
 
     return appJson.usingComponents || {};
   } catch (err) {
@@ -72,7 +74,7 @@ async function processFilePair(ctx: FilePairContext): Promise<void> {
 
     // Read and parse JSON file to determine type and generate canonical ID
     const jsonContent = fs.readFileSync(jsonPath, 'utf-8');
-    const jsonData = JSON.parse(jsonContent);
+    const jsonData = parseJsonc<{ component?: boolean }>(jsonContent);
     const isComponent = jsonData.component === true;
     const type = isComponent ? 'Component' : 'Page';
     const { id } = generateNodeIdAndLabel(type, wxmlPath, miniappRoot);
@@ -209,12 +211,9 @@ async function processTargetPath(
   miniappRoot: string, // absolute path
   projectRoot: string, // absolute path
 ): Promise<void> {
-  // 直接将 targetPath 转为绝对路径
-  const absTargetPath = path.isAbsolute(targetPath)
-    ? targetPath
-    : path.resolve(process.cwd(), targetPath);
+  const absTargetPath = resolveCommandTargetPath(targetPath, projectRoot, miniappRoot);
 
-  if (!fs.existsSync(absTargetPath)) {
+  if (!absTargetPath) {
     throw new HandledError(`目标路径未找到: ${targetPath}`);
   }
   const stats = fs.statSync(absTargetPath);
@@ -300,6 +299,9 @@ async function processWholeProject(
       }
     }
   } catch (err) {
+    if (err instanceof HandledError) {
+      throw err;
+    }
     logger.error(`Error processing whole project: ${err}`);
   }
 }
@@ -401,13 +403,17 @@ async function applyLintFixes(result: LintResult, projectRoot: string): Promise<
 
   for (const issue of result.issues) {
     if (issue.declaredNotUsed.length > 0) {
-      let jsonData;
+      let jsonData: {
+        usingComponents?: Record<string, string>;
+        componentGenerics?: Record<string, unknown>;
+        [key: string]: unknown;
+      };
       const jsonFilePath = issue.jsonFile;
       const relativeJsonPath = path.relative(projectRoot, jsonFilePath);
 
       try {
         const jsonContentStr = fs.readFileSync(jsonFilePath, 'utf-8');
-        jsonData = JSON.parse(jsonContentStr);
+        jsonData = parseJsonc<typeof jsonData>(jsonContentStr);
       } catch (parseError: any) {
         logger.error(
           `Error parsing ${relativeJsonPath} for fix: ${parseError.message}. Skipping this file.`,
@@ -487,9 +493,13 @@ export async function lint(
 ): Promise<void> {
   logger.info('开始组件使用情况检查流程...');
   const context = await initializeCommandContext(cliOptions);
-  const { projectRoot, miniappRoot } = context;
+  const { projectRoot, miniappRoot, appJsonPath } = context;
   const pathResolver = new PathResolver(projectRoot, context);
-  const globalComponents = await readGlobalComponents(pathResolver, miniappRoot || '');
+  const globalComponents = await readGlobalComponents(
+    pathResolver,
+    miniappRoot || '',
+    appJsonPath,
+  );
   const result: LintResult = {
     summary: {
       filesScanned: 0,

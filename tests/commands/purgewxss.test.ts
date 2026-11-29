@@ -132,16 +132,25 @@ describe('PurgeWXSS Command Integration Tests', () => {
       );
     });
 
-    it('should throw HandledError for directory instead of file', async () => {
-      // 创建目录
+    it('should process all WXSS files inside a specified directory', async () => {
       const testDir = path.join(tempDir, 'test-directory');
       fs.mkdirSync(testDir, { recursive: true });
+      const appJsonPath = path.join(tempDir, 'app.json');
+      const wxmlPath = path.join(testDir, 'card.wxml');
+      const wxssPath = path.join(testDir, 'card.wxss');
 
-      await expect(purgewxss(baseCliOptions, testDir)).rejects.toThrow(HandledError);
+      fs.writeFileSync(appJsonPath, JSON.stringify({ pages: [] }, null, 2));
+      fs.writeFileSync(wxmlPath, '<view class="used">Card</view>');
+      fs.writeFileSync(wxssPath, '.used { color: red; }\n.unused { display: none; }');
 
-      await expect(purgewxss(baseCliOptions, testDir)).rejects.toThrow(
-        '指定的 WXSS 输入不是一个文件',
-      );
+      try {
+        await purgewxss(baseCliOptions, testDir, { write: true });
+        const content = fs.readFileSync(wxssPath, 'utf-8');
+        expect(content).toContain('.used');
+        expect(content).not.toContain('.unused');
+      } finally {
+        fs.rmSync(testDir, { recursive: true, force: true });
+      }
     });
   });
 
@@ -255,6 +264,40 @@ describe('PurgeWXSS Command Integration Tests', () => {
         expect(fs.existsSync(testWxssPath)).toBe(true);
       } finally {
         process.chdir(originalCwd);
+      }
+    });
+
+    it('should resolve miniappRoot-relative and /-prefixed wxss paths when cwd differs', async () => {
+      const isolatedRoot = path.join(tempDir, 'miniapp-rel-purge');
+      const pagesDir = path.join(isolatedRoot, 'miniprogram/pages/home');
+      fs.mkdirSync(pagesDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(isolatedRoot, 'miniprogram/app.json'),
+        JSON.stringify({ pages: ['pages/home/home'] }),
+      );
+      fs.writeFileSync(path.join(pagesDir, 'home.wxml'), '<view class="keep">ok</view>');
+      const wxssFile = path.join(pagesDir, 'home.wxss');
+      fs.writeFileSync(wxssFile, '.keep { color: red; }\n.drop { display: none; }');
+
+      const opts: GlobalCliOptions = {
+        ...baseCliOptions,
+        project: isolatedRoot,
+        miniappRoot: 'miniprogram',
+      };
+
+      try {
+        await purgewxss(opts, 'pages/home/home.wxss', { write: true });
+        let content = fs.readFileSync(wxssFile, 'utf-8');
+        expect(content).toContain('.keep');
+        expect(content).not.toContain('.drop');
+
+        fs.writeFileSync(wxssFile, '.keep { color: red; }\n.drop2 { display: none; }');
+        await purgewxss(opts, '/pages/home/home.wxss', { write: true });
+        content = fs.readFileSync(wxssFile, 'utf-8');
+        expect(content).toContain('.keep');
+        expect(content).not.toContain('.drop2');
+      } finally {
+        fs.rmSync(isolatedRoot, { recursive: true, force: true });
       }
     });
   });
