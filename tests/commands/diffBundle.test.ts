@@ -106,4 +106,23 @@ describe('diffBundle command', () => {
       diffBundle(cliOptions(repoDir), { base: 'nonexistent-branch', target: 'HEAD' }),
     ).rejects.toThrow(HandledError);
   });
+
+  it('restores exact commit SHA when started from a detached HEAD', async () => {
+    const repoDir = createGitMiniappRepo();
+    tempDirs.push(repoDir);
+    const detachedSha = git(repoDir, ['rev-parse', 'HEAD']);
+    git(repoDir, ['checkout', '--detach', 'HEAD']);
+
+    const consoleSpy = jest.spyOn(console, 'log').mockImplementation();
+    try {
+      await expect(
+        diffBundle(cliOptions(repoDir), { base: 'main', target: 'HEAD' }),
+      ).resolves.toBeUndefined();
+
+      expect(git(repoDir, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('HEAD');
+      expect(git(repoDir, ['rev-parse', 'HEAD'])).toBe(detachedSha);
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
 });

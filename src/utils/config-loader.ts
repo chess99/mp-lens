@@ -5,6 +5,53 @@ import { logger } from './debug-logger';
 import { HandledError } from './errors';
 import { parseJsonc } from './jsonc';
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function validateConfigObject(raw: unknown, filePath: string): ConfigFileOptions {
+  if (!isPlainObject(raw)) {
+    throw new HandledError(`配置文件必须导出一个对象 (${filePath})`);
+  }
+
+  if (raw.miniappRoot !== undefined && typeof raw.miniappRoot !== 'string') {
+    throw new HandledError(`配置文件字段 'miniappRoot' 类型无效，应为 string (${filePath})`);
+  }
+  if (raw.appJsonPath !== undefined && typeof raw.appJsonPath !== 'string') {
+    throw new HandledError(`配置文件字段 'appJsonPath' 类型无效，应为 string (${filePath})`);
+  }
+  if (raw.includeAssets !== undefined && typeof raw.includeAssets !== 'boolean') {
+    throw new HandledError(`配置文件字段 'includeAssets' 类型无效，应为 boolean (${filePath})`);
+  }
+  if (raw.exclude !== undefined && !isStringArray(raw.exclude)) {
+    throw new HandledError(`配置文件字段 'exclude' 类型无效，应为字符串数组 (${filePath})`);
+  }
+  if (raw.essentialFiles !== undefined && !isStringArray(raw.essentialFiles)) {
+    throw new HandledError(`配置文件字段 'essentialFiles' 类型无效，应为字符串数组 (${filePath})`);
+  }
+  if (raw.appJsonContent !== undefined && !isPlainObject(raw.appJsonContent)) {
+    throw new HandledError(`配置文件字段 'appJsonContent' 类型无效，应为对象 (${filePath})`);
+  }
+  if (raw.aliases !== undefined) {
+    if (!isPlainObject(raw.aliases)) {
+      throw new HandledError(`配置文件字段 'aliases' 类型无效，应为对象 (${filePath})`);
+    }
+    for (const aliasValue of Object.values(raw.aliases)) {
+      if (typeof aliasValue !== 'string' && !isStringArray(aliasValue)) {
+        throw new HandledError(
+          `配置文件字段 'aliases' 的值类型无效，应为 string 或 string[] (${filePath})`,
+        );
+      }
+    }
+  }
+
+  return raw as ConfigFileOptions;
+}
+
 /**
  * Loads the mp-lens specific configuration file (e.g., mp-lens.config.js).
  * It does NOT handle loading tsconfig.json or other project-specific config files.
@@ -53,20 +100,26 @@ export class ConfigLoader {
   private static async loadConfigFile(filePath: string): Promise<ConfigFileOptions | null> {
     try {
       const ext = path.extname(filePath).toLowerCase();
+      let loaded: unknown;
 
       // 处理不同类型的配置文件
       switch (ext) {
         case '.js':
-          return await this.loadJavaScriptConfig(filePath);
+          loaded = await this.loadJavaScriptConfig(filePath);
+          break;
         case '.ts':
-          return await this.loadTypeScriptConfig(filePath);
+          loaded = await this.loadTypeScriptConfig(filePath);
+          break;
         case '.json':
-          return this.loadJsonConfig(filePath);
+          loaded = this.loadJsonConfig(filePath);
+          break;
         default:
           throw new HandledError(
             `不支持的配置文件格式: ${ext || '(无扩展名)'} (${filePath})，仅支持 .js、.ts、.json`,
           );
       }
+
+      return validateConfigObject(loaded, filePath);
     } catch (error) {
       if (error instanceof HandledError) {
         throw error;

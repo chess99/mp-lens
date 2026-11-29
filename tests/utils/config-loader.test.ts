@@ -361,4 +361,55 @@ describe('ConfigLoader', () => {
 
     await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
   });
+
+  it.each(['null', '[]', '"hello"'])(
+    'should throw HandledError when JSON config resolves to non-object (%s)',
+    async (rawContent) => {
+      const configPath = 'non-object.json';
+      const fullConfigPath = actualPath.resolve(projectRoot, configPath);
+      (fs.existsSync as jest.Mock).mockImplementation(
+        (p: string) => actualPath.normalize(p) === actualPath.normalize(fullConfigPath),
+      );
+      (fs.readFileSync as jest.Mock).mockImplementation((p: string) => {
+        if (actualPath.normalize(p) === actualPath.normalize(fullConfigPath)) {
+          return rawContent;
+        }
+        throw new Error('Unexpected read');
+      });
+
+      await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
+    },
+  );
+
+  it('should throw HandledError when JS config exports non-object', async () => {
+    const configPath = 'non-object.js';
+    const fullConfigPath = actualPath.resolve(projectRoot, configPath);
+    jest.doMock(fullConfigPath, () => ['bad-array'], { virtual: true });
+    (fs.existsSync as jest.Mock).mockImplementation(
+      (p: string) => actualPath.normalize(p) === actualPath.normalize(fullConfigPath),
+    );
+
+    await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
+  });
+
+  it.each([
+    { exclude: 'dist/**' },
+    { aliases: [] },
+    { miniappRoot: 123 },
+    { includeAssets: 'yes' },
+  ])('should throw HandledError when known config field has invalid type: %j', async (badObj) => {
+    const configPath = 'bad-fields.json';
+    const fullConfigPath = actualPath.resolve(projectRoot, configPath);
+    (fs.existsSync as jest.Mock).mockImplementation(
+      (p: string) => actualPath.normalize(p) === actualPath.normalize(fullConfigPath),
+    );
+    (fs.readFileSync as jest.Mock).mockImplementation((p: string) => {
+      if (actualPath.normalize(p) === actualPath.normalize(fullConfigPath)) {
+        return JSON.stringify(badObj);
+      }
+      throw new Error('Unexpected read');
+    });
+
+    await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
+  });
 });

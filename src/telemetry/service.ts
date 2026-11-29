@@ -1,5 +1,5 @@
 import { isTelemetryEnabled } from './config';
-import { TelemetryEvent } from './events';
+import { sanitizeErrorMeta, TelemetryEvent } from './events';
 import { sendToPostHog } from './posthog';
 import { getOrCreateUserId } from './user';
 
@@ -26,14 +26,15 @@ class TelemetryService {
     if (event.event === 'user-issue') {
       postHogProperties.issueType = event.issueType;
     } else if (event.event === 'error') {
-      if (event.errorName) {
-        postHogProperties.errorName = event.errorName;
+      const safeMeta = sanitizeErrorMeta(event);
+      if (safeMeta.errorName) {
+        postHogProperties.errorName = safeMeta.errorName;
       }
-      if (event.errorCode) {
-        postHogProperties.errorCode = event.errorCode;
+      if (safeMeta.errorCode) {
+        postHogProperties.errorCode = safeMeta.errorCode;
       }
-      if (event.errorOrigin) {
-        postHogProperties.errorOrigin = event.errorOrigin;
+      if (safeMeta.errorOrigin) {
+        postHogProperties.errorOrigin = safeMeta.errorOrigin;
       }
     }
 

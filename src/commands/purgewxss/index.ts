@@ -11,6 +11,7 @@ import {
 import { initializeCommandContext } from '../../utils/command-init';
 import { logger } from '../../utils/debug-logger';
 import { HandledError } from '../../utils/errors';
+import { buildScopedIgnorePatterns } from '../../utils/exclude-patterns';
 import { PathResolver } from '../../utils/path-resolver';
 import { resolveCommandTargetPath } from '../../utils/target-path';
 import { analyzeWxmlForPurge, WxmlPurgeAnalysisResult } from './analyzeWxmlForPurge';
@@ -32,13 +33,16 @@ async function performPurge(
   const scanDirectoryForWxss = async (dirPath: string): Promise<string[]> => {
     const pattern = path.join(dirPath, '**/*.wxss').replace(/\\/g, '/');
 
-    const excludePatterns = context.excludePatterns || [];
+    const scopedExcludes = buildScopedIgnorePatterns(
+      projectRoot,
+      scanRoot,
+      context.excludePatterns || [],
+    );
     const ignorePatterns = [
-      path.join(dirPath, 'node_modules/**').replace(/\\/g, '/'),
-      path.join(dirPath, 'dist/**').replace(/\\/g, '/'),
-      path.join(dirPath, '**/iconfont.wxss').replace(/\\/g, '/'),
-      path.join(dirPath, '**/custom-theme.wxss').replace(/\\/g, '/'),
-      ...excludePatterns.map((p) => path.join(dirPath, p).replace(/\\/g, '/')),
+      '**/node_modules/**',
+      '**/iconfont.wxss',
+      '**/custom-theme.wxss',
+      ...scopedExcludes,
     ];
 
     try {

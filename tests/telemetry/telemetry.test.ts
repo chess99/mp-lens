@@ -142,6 +142,51 @@ describe('Telemetry payload', () => {
       expect(meta).toEqual({ errorName: 'Error' });
       expect(JSON.stringify(meta)).not.toContain('bob');
     });
+
+    it('maps custom error names to UnknownError, drops unknown codes, and ignores non-frame header lines', () => {
+      class MySecretCompanyError extends Error {
+        code = 'ACME_SECRET';
+        constructor(message: string) {
+          super(message);
+          this.name = 'MySecretCompanyError';
+        }
+      }
+      const pkgCliPath = path.resolve(__dirname, '../../src/cli.ts');
+      const err = new MySecretCompanyError(`Bad input at ${pkgCliPath}:1`);
+      err.stack = [
+        `MySecretCompanyError: Bad input at ${pkgCliPath}:1`,
+        '    at userFn (/Users/secret/app.js:99:1)',
+      ].join('\n');
+
+      const meta = extractSafeErrorMeta(err);
+      expect(meta).toEqual({ errorName: 'UnknownError' });
+      expect(meta.errorCode).toBeUndefined();
+      expect(meta.errorOrigin).toBeUndefined();
+    });
+
+    it('enforces closed-set allowlists at telemetry.capture service boundary', () => {
+      telemetry.init({ telemetry: true });
+      telemetry.capture({
+        event: 'error',
+        command: 'clean',
+        version: '0.2.1',
+        errorName: 'SecretCompanyError',
+        errorCode: 'INTERNAL_SECRET_CODE',
+        errorOrigin: 'nonexistent/secret-file.js:42',
+      });
+
+      expect(sendToPostHog).toHaveBeenCalledWith({
+        event: 'error',
+        distinctId: 'test-user-id',
+        properties: {
+          command: 'clean',
+          version: '0.2.1',
+          timestamp: expect.any(Number),
+          userId: 'test-user-id',
+          errorName: 'UnknownError',
+        },
+      });
+    });
   });
 
   describe('Issue Type Inference', () => {

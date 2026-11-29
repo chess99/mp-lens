@@ -5,6 +5,7 @@ import { MiniProgramAppJson } from '../types/miniprogram';
 import { ConfigLoader } from './config-loader';
 import { logger } from './debug-logger';
 import { HandledError } from './errors';
+import { doesPatternExcludePathPrefix } from './exclude-patterns';
 import {
   AppJsonDetectionDetails,
   detectAppJsonConfig,
@@ -72,7 +73,7 @@ export async function initializeCommandContext(
 
   // --- Start: Auto-detection logic ---
   let appJsonDetection: AppJsonDetectionDetails | undefined;
-  if (!mergedConfig.miniappRoot && !mergedConfig.appJsonPath) {
+  if (!mergedConfig.miniappRoot && !mergedConfig.appJsonPath && !fileConfig?.appJsonContent) {
     logger.debug('miniappRoot and appJsonPath not specified, attempting auto-detection...');
     appJsonDetection = detectAppJsonConfig(projectRoot);
 
@@ -80,9 +81,7 @@ export async function initializeCommandContext(
       mergedConfig.miniappRoot = appJsonDetection.location.miniappRoot;
       mergedConfig.appJsonPath = appJsonDetection.location.appJsonPath;
     } else if (appJsonDetection.status === 'ambiguous') {
-      logger.debug(
-        'Auto-detection resulted in ambiguity, leaving miniappRoot and appJsonPath undefined.',
-      );
+      throw new HandledError(diagnoseMissingAppJson(projectRoot, appJsonDetection));
     } else {
       logger.debug('Auto-detection did not find a suitable app.json.');
     }
@@ -360,21 +359,6 @@ const DEFAULT_EXCLUDE_PATTERNS = [
   '.gitattributes',
   '.editorconfig',
 ];
-
-function doesPatternExcludePathPrefix(pattern: string, relMiniapp: string): boolean {
-  if (!relMiniapp || relMiniapp === '.' || relMiniapp.startsWith('..')) {
-    return false;
-  }
-  const normalizedPattern = pattern.replace(/\\/g, '/').replace(/^\.\//, '');
-  const base = normalizedPattern
-    .replace(/^\*\*\//, '')
-    .replace(/\/\*\*$/, '')
-    .replace(/\/$/, '');
-  if (!base || base.includes('*')) {
-    return false;
-  }
-  return relMiniapp === base || relMiniapp.startsWith(`${base}/`);
-}
 
 function buildExcludePatterns(
   projectRoot: string,

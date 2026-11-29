@@ -300,5 +300,38 @@ describe('PurgeWXSS Command Integration Tests', () => {
         fs.rmSync(isolatedRoot, { recursive: true, force: true });
       }
     });
+
+    it('honors project-relative excludePatterns when purging a subdirectory', async () => {
+      const isolatedRoot = path.join(tempDir, 'purge-subdir-exclude');
+      const activeDir = path.join(isolatedRoot, 'pages/active');
+      const legacyDir = path.join(isolatedRoot, 'pages/legacy');
+      fs.mkdirSync(activeDir, { recursive: true });
+      fs.mkdirSync(legacyDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(isolatedRoot, 'app.json'),
+        JSON.stringify({ pages: ['pages/active/active', 'pages/legacy/legacy'] }),
+      );
+      fs.writeFileSync(path.join(activeDir, 'active.wxml'), '<view class="used">a</view>');
+      const activeWxss = path.join(activeDir, 'active.wxss');
+      fs.writeFileSync(activeWxss, '.used { color: red; }\n.unused { display: none; }');
+
+      fs.writeFileSync(path.join(legacyDir, 'legacy.wxml'), '<view class="used">b</view>');
+      const legacyWxss = path.join(legacyDir, 'legacy.wxss');
+      fs.writeFileSync(legacyWxss, '.used { color: red; }\n.unused { display: none; }');
+
+      const opts: GlobalCliOptions = {
+        ...baseCliOptions,
+        project: isolatedRoot,
+        exclude: ['pages/legacy/**'],
+      };
+
+      try {
+        await purgewxss(opts, 'pages', { write: true });
+        expect(fs.readFileSync(activeWxss, 'utf-8')).not.toContain('.unused');
+        expect(fs.readFileSync(legacyWxss, 'utf-8')).toContain('.unused');
+      } finally {
+        fs.rmSync(isolatedRoot, { recursive: true, force: true });
+      }
+    });
   });
 });

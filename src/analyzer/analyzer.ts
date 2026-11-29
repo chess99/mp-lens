@@ -4,7 +4,9 @@ import * as path from 'path';
 import { AnalyzerOptions } from '../types/command-options';
 import { logger } from '../utils/debug-logger';
 import { HandledError } from '../utils/errors';
+import { buildScopedIgnorePatterns } from '../utils/exclude-patterns';
 import { IMAGE_FILE_TYPES, MINI_PROGRAM_FILE_TYPES } from '../utils/filetypes';
+import { isPathWithinRoot } from '../utils/path-containment';
 import { findPureAmbientDeclarationFiles } from '../utils/typescript-helper';
 import { GraphLink, ProjectStructure } from './project-structure';
 import { ProjectStructureBuilder } from './project-structure-builder';
@@ -101,7 +103,12 @@ function findReachableNodes(structure: ProjectStructure, entryNodeIds: string[])
 /**
  * 在指定目录中查找所有符合条件的文件
  */
-function findAllFiles(rootDir: string, fileTypes: string[], excludePatterns: string[]): string[] {
+function findAllFiles(
+  projectRoot: string,
+  scanRoot: string,
+  fileTypes: string[],
+  excludePatterns: string[],
+): string[] {
   // Ensure fileTypes are valid for glob pattern
   const safeFileTypes = fileTypes.filter((t) => t && /^[a-zA-Z0-9]+$/.test(t));
   if (safeFileTypes.length === 0) {
@@ -109,12 +116,13 @@ function findAllFiles(rootDir: string, fileTypes: string[], excludePatterns: str
     return [];
   }
   const globPattern = `**/*.{${safeFileTypes.join(',')}}`;
+  const scopedIgnorePatterns = buildScopedIgnorePatterns(projectRoot, scanRoot, excludePatterns);
 
   // Centralize ignore patterns: rely solely on excludePatterns passed from context
   const globOptions = {
-    cwd: rootDir,
+    cwd: scanRoot,
     absolute: true,
-    ignore: [...excludePatterns],
+    ignore: scopedIgnorePatterns,
     nodir: true,
     dot: true, // Include hidden files/folders if not excluded
   };
@@ -124,7 +132,7 @@ function findAllFiles(rootDir: string, fileTypes: string[], excludePatterns: str
 
   try {
     const files = glob.sync(globPattern, globOptions);
-    logger.debug(`Found ${files.length} files via initial scan in ${rootDir}`);
+    logger.debug(`Found ${files.length} files via initial scan in ${scanRoot}`);
     return files;
   } catch (error) {
     logger.error(`Error during initial file scan:`, error);
@@ -167,12 +175,13 @@ export async function analyzeProject(
     throw new HandledError(errorMsg);
   }
 
-  // --- Initial File Scan --- //
+  // --- Initial File Scan (scoped to miniappRoot) --- //
+  const scanRoot = miniappRoot ? path.resolve(projectRoot, miniappRoot) : projectRoot;
   const fileTypes = [...MINI_PROGRAM_FILE_TYPES, ...IMAGE_FILE_TYPES];
-  const allFoundFiles = findAllFiles(projectRoot, fileTypes, excludePatterns);
+  const allFoundFiles = findAllFiles(projectRoot, scanRoot, fileTypes, excludePatterns);
   if (allFoundFiles.length === 0) {
     // If no files found, analysis will be based solely on appJsonContent
-    logger.warn('在指定的 projectRoot 目录中未找到匹配的文件。');
+    logger.warn('在指定的 miniappRoot 目录中未找到匹配的文件。');
   }
 
   // Add app.json path if it exists and wasn't found by glob (e.g., different extension)
@@ -240,6 +249,7 @@ export async function analyzeProject(
   const unusedFiles = findUnusedFiles(
     projectStructure,
     projectRoot,
+    scanRoot,
     reachableNodeIds, // <-- Pass calculated reachable nodes
     includeAssets,
   );
@@ -258,15 +268,16 @@ export async function analyzeProject(
 function findUnusedFiles(
   structure: ProjectStructure,
   projectRoot: string,
+  scanRoot: string,
   reachableNodeIds: Set<string>, // <-- Receive reachable nodes
   includeAssets: boolean = false,
 ): string[] {
-  // --- Step 1: Determine Unused FILES --- //
+  // --- Step 1: Determine Unused FILES (strictly confined within miniappRoot) --- //
   const allModuleNodes = structure.nodes.filter((n) => n.type === 'Module');
   const unusedModuleNodes = allModuleNodes.filter((node) => !reachableNodeIds.has(node.id));
   let unusedFiles = unusedModuleNodes
     .map((node) => node.properties?.absolutePath as string | undefined)
-    .filter((filePath): filePath is string => !!filePath);
+    .filter((filePath): filePath is string => !!filePath && isPathWithinRoot(scanRoot, filePath));
 
   // --- Step 2: Filter out asset files unless includeAssets is true --- //
   if (!includeAssets) {

@@ -59,9 +59,10 @@ export function getDefaultBranch(projectRoot: string): string {
     logger.debug(`获取远程分支失败: ${(error as Error).message}`);
   }
 
-  // 3) 退化为当前分支（本地环境下依然可用）
+  // 3) 退化为当前分支（若处于 detached HEAD，则解析精确的 commit SHA）
   try {
-    return getCurrentBranch(projectRoot);
+    const branch = getCurrentBranch(projectRoot);
+    return branch === 'HEAD' ? getHeadCommitSha(projectRoot) : branch;
   } catch (error) {
     // 极端情况下再回退到常见默认值
     logger.warn(`无法获取当前分支，回退到默认 'master': ${(error as Error).message}`);
@@ -87,7 +88,7 @@ export function isWorkingDirectoryClean(projectRoot: string): boolean {
 }
 
 /**
- * 获取当前分支名
+ * 获取当前分支名（detached HEAD 时返回 'HEAD'）
  */
 function getCurrentBranch(projectRoot: string): string {
   try {
@@ -98,6 +99,21 @@ function getCurrentBranch(projectRoot: string): string {
     }).trim();
   } catch (error) {
     throw new HandledError(`获取当前分支失败: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * 获取当前 HEAD 对应的精确 commit SHA
+ */
+function getHeadCommitSha(projectRoot: string): string {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: projectRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch (error) {
+    throw new HandledError(`获取当前提交 SHA 失败: ${(error as Error).message}`);
   }
 }
 
@@ -151,7 +167,8 @@ export class GitSwitchManager {
 
   constructor(projectRoot: string) {
     this.projectRoot = projectRoot;
-    this.originalBranch = getCurrentBranch(projectRoot);
+    const branch = getCurrentBranch(projectRoot);
+    this.originalBranch = branch === 'HEAD' ? getHeadCommitSha(projectRoot) : branch;
     this.currentBranchName = this.originalBranch;
   }
 

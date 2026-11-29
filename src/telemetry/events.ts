@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { isPathWithinRoot } from '../utils/path-containment';
 
 interface TelemetryBaseEvent {
   command: string;
@@ -35,24 +36,112 @@ export interface UserIssueEvent extends TelemetryBaseEvent {
 
 export type TelemetryEvent = CommandEvent | ErrorEvent | UserIssueEvent;
 
-const SAFE_ERROR_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
-const SAFE_ERROR_CODE_RE = /^[A-Z][A-Z0-9_]{0,31}$/;
-const SAFE_ERROR_ORIGIN_RE = /^(?!.*\.\.)[a-zA-Z0-9/_.-]+\.(?:js|ts|tsx):\d+$/;
+const ALLOWED_ERROR_NAMES = new Set([
+  'Error',
+  'TypeError',
+  'RangeError',
+  'SyntaxError',
+  'ReferenceError',
+  'URIError',
+  'EvalError',
+  'AggregateError',
+  'AbortError',
+  'TimeoutError',
+  'AssertionError',
+  'SystemError',
+  'ExitPromptError',
+  'AbortPromptError',
+  'HandledError',
+  'UnknownError',
+]);
+
+const ALLOWED_ERROR_CODES = new Set([
+  'ENOENT',
+  'EACCES',
+  'EPERM',
+  'EISDIR',
+  'ENOTDIR',
+  'EEXIST',
+  'EBUSY',
+  'EMFILE',
+  'ENFILE',
+  'ENOSPC',
+  'EINVAL',
+  'ELOOP',
+  'ENAMETOOLONG',
+  'ENOTEMPTY',
+  'EXDEV',
+  'EROFS',
+  'EPIPE',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'ERR_INVALID_ARG_TYPE',
+  'ERR_INVALID_ARG_VALUE',
+  'ERR_MISSING_ARGS',
+  'ERR_MODULE_NOT_FOUND',
+  'ERR_PACKAGE_PATH_NOT_EXPORTED',
+  'ERR_FS_EISDIR',
+  'ERR_OUT_OF_RANGE',
+  'ERR_ASSERTION',
+]);
+
+const SAFE_ERROR_ORIGIN_RE = /^(?!.*\.\.)([a-zA-Z0-9/_.-]+\.(?:js|ts|tsx)):(\d+)$/;
 
 function getPackageRootCandidates(): string[] {
   const candidates = new Set<string>();
   const resolved = path.resolve(__dirname, '../..');
-  candidates.add(resolved.replace(/\\/g, '/').toLowerCase());
+  candidates.add(resolved);
   try {
-    candidates.add(fs.realpathSync(resolved).replace(/\\/g, '/').toLowerCase());
+    candidates.add(fs.realpathSync(resolved));
   } catch {
     // Ignore realpath failure
   }
   return Array.from(candidates);
 }
 
+function isRealPackageOrigin(origin: string): boolean {
+  const match = origin.match(SAFE_ERROR_ORIGIN_RE);
+  if (!match) {
+    return false;
+  }
+  const relFile = match[1];
+  for (const pkgRoot of getPackageRootCandidates()) {
+    for (const subdir of ['dist', 'src']) {
+      const baseDir = path.join(pkgRoot, subdir);
+      const candidate = path.resolve(baseDir, relFile);
+      if (isPathWithinRoot(baseDir, candidate) && fs.existsSync(candidate)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
- * 从意外错误中提取严格无 PII 的诊断元信息（仅错误类型、系统错误码和 mp-lens 内部相对位置）
+ * 在写入/转发遥测事件前按闭集白名单校验错误诊断元信息，彻底杜绝 PII 泄漏
+ */
+export function sanitizeErrorMeta(
+  meta: Pick<ErrorEvent, 'errorName' | 'errorCode' | 'errorOrigin'>,
+): Pick<ErrorEvent, 'errorName' | 'errorCode' | 'errorOrigin'> {
+  const sanitized: Pick<ErrorEvent, 'errorName' | 'errorCode' | 'errorOrigin'> = {};
+
+  if (typeof meta.errorName === 'string' && meta.errorName.length > 0) {
+    sanitized.errorName = ALLOWED_ERROR_NAMES.has(meta.errorName) ? meta.errorName : 'UnknownError';
+  }
+  if (typeof meta.errorCode === 'string' && ALLOWED_ERROR_CODES.has(meta.errorCode)) {
+    sanitized.errorCode = meta.errorCode;
+  }
+  if (typeof meta.errorOrigin === 'string' && isRealPackageOrigin(meta.errorOrigin)) {
+    sanitized.errorOrigin = meta.errorOrigin;
+  }
+
+  return sanitized;
+}
+
+/**
+ * 从意外错误中提取严格无 PII 的诊断元信息（仅白名单错误类型、系统错误码和 mp-lens 包内真实文件位置）
  */
 export function extractSafeErrorMeta(
   error: unknown,
@@ -62,19 +151,23 @@ export function extractSafeErrorMeta(
     return meta;
   }
 
-  if (typeof error.name === 'string' && SAFE_ERROR_NAME_RE.test(error.name)) {
-    meta.errorName = error.name;
+  if (typeof error.name === 'string' && error.name.length > 0) {
+    meta.errorName = ALLOWED_ERROR_NAMES.has(error.name) ? error.name : 'UnknownError';
   }
 
   const rawCode = (error as { code?: unknown }).code;
-  if (typeof rawCode === 'string' && SAFE_ERROR_CODE_RE.test(rawCode)) {
+  if (typeof rawCode === 'string' && ALLOWED_ERROR_CODES.has(rawCode)) {
     meta.errorCode = rawCode;
   }
 
   if (typeof error.stack === 'string') {
-    const pkgRoots = getPackageRootCandidates();
+    const pkgRoots = getPackageRootCandidates().map((p) => p.replace(/\\/g, '/').toLowerCase());
     for (const rawLine of error.stack.split(/\r?\n/)) {
-      const normalizedLine = rawLine.replace(/\\/g, '/');
+      const trimmedLine = rawLine.trimStart();
+      if (!trimmedLine.startsWith('at ')) {
+        continue;
+      }
+      const normalizedLine = trimmedLine.replace(/\\/g, '/');
       const lowerLine = normalizedLine.toLowerCase();
 
       for (const pkgRoot of pkgRoots) {
@@ -91,7 +184,7 @@ export function extractSafeErrorMeta(
         const idx = lowerLine.indexOf(matchedPrefix);
         const relAfterDir = normalizedLine.slice(idx + matchedPrefix.length);
         const match = relAfterDir.match(/^([a-zA-Z0-9/_.-]+\.(?:js|ts|tsx):\d+)/);
-        if (match && SAFE_ERROR_ORIGIN_RE.test(match[1])) {
+        if (match && isRealPackageOrigin(match[1])) {
           meta.errorOrigin = match[1];
           return meta;
         }

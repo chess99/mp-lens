@@ -5,6 +5,7 @@ import inquirer from 'inquirer';
 import { clean } from '../../src/commands/clean';
 import { GlobalCliOptions } from '../../src/types/command-options';
 import { logger } from '../../src/utils/debug-logger';
+import { HandledError } from '../../src/utils/errors';
 
 jest.mock('inquirer', () => ({
   __esModule: true,
@@ -75,5 +76,65 @@ describe('clean command', () => {
 
     expect(mockedPrompt).not.toHaveBeenCalled();
     expect(fs.existsSync(path.join(tempRoot, 'unused.js'))).toBe(false);
+  });
+
+  it('never lists or deletes source or sibling build files outside miniappRoot', async () => {
+    const multiAppRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-lens-clean-scope-'));
+    try {
+      fs.writeFileSync(
+        path.join(multiAppRoot, 'project.config.json'),
+        JSON.stringify({ miniprogramRoot: 'dist/build/mp-weixin' }),
+      );
+      fs.mkdirSync(path.join(multiAppRoot, 'src/pages'), { recursive: true });
+      fs.writeFileSync(path.join(multiAppRoot, 'src/pages/home.ts'), 'export const x = 1;');
+      fs.mkdirSync(path.join(multiAppRoot, 'dist/build/h5'), { recursive: true });
+      fs.writeFileSync(path.join(multiAppRoot, 'dist/build/h5/app.js'), 'console.log("h5");');
+
+      const mpRoot = path.join(multiAppRoot, 'dist/build/mp-weixin');
+      fs.mkdirSync(path.join(mpRoot, 'pages/index'), { recursive: true });
+      fs.writeFileSync(path.join(mpRoot, 'app.json'), JSON.stringify({ pages: ['pages/index/index'] }));
+      fs.writeFileSync(path.join(mpRoot, 'app.js'), 'App({});');
+      fs.writeFileSync(path.join(mpRoot, 'pages/index/index.json'), '{}');
+      fs.writeFileSync(path.join(mpRoot, 'pages/index/index.wxml'), '<view>ok</view>');
+      fs.writeFileSync(path.join(mpRoot, 'pages/index/index.js'), 'Page({});');
+      fs.writeFileSync(path.join(mpRoot, 'unused.js'), 'module.exports = 0;');
+
+      await expect(
+        clean({ project: multiAppRoot, verbose: false, verboseLevel: 0 }, { write: true }),
+      ).resolves.toBeUndefined();
+
+      expect(fs.existsSync(path.join(mpRoot, 'unused.js'))).toBe(false);
+      expect(fs.existsSync(path.join(multiAppRoot, 'src/pages/home.ts'))).toBe(true);
+      expect(fs.existsSync(path.join(multiAppRoot, 'dist/build/h5/app.js'))).toBe(true);
+    } finally {
+      fs.rmSync(multiAppRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('aborts with HandledError instead of deleting anything when multiple app.json entries exist', async () => {
+    const ambiguousRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-lens-clean-ambiguous-'));
+    try {
+      fs.writeFileSync(
+        path.join(ambiguousRoot, 'app.json'),
+        JSON.stringify({ pages: ['pages/root/index'] }),
+      );
+      fs.mkdirSync(path.join(ambiguousRoot, 'pages/root'), { recursive: true });
+      fs.writeFileSync(path.join(ambiguousRoot, 'pages/root/index.js'), 'Page({});');
+
+      fs.mkdirSync(path.join(ambiguousRoot, 'src/pages/sub'), { recursive: true });
+      fs.writeFileSync(
+        path.join(ambiguousRoot, 'src/app.json'),
+        JSON.stringify({ pages: ['pages/sub/index'] }),
+      );
+      fs.writeFileSync(path.join(ambiguousRoot, 'src/pages/sub/index.js'), 'Page({});');
+
+      await expect(
+        clean({ project: ambiguousRoot, verbose: false, verboseLevel: 0 }, { write: true }),
+      ).rejects.toThrow(HandledError);
+
+      expect(fs.existsSync(path.join(ambiguousRoot, 'src/pages/sub/index.js'))).toBe(true);
+    } finally {
+      fs.rmSync(ambiguousRoot, { recursive: true, force: true });
+    }
   });
 });
