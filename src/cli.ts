@@ -7,7 +7,7 @@ import { diffBundle } from './commands/diffBundle';
 import { graph } from './commands/graph';
 import { lint } from './commands/lint';
 import { purgewxss } from './commands/purgewxss';
-import { inferIssueType, shutdownTelemetry, telemetry } from './telemetry';
+import { extractSafeErrorMeta, inferIssueType, shutdownTelemetry, telemetry } from './telemetry';
 import { GlobalCliOptions } from './types/command-options';
 import { logger, LogLevel } from './utils/debug-logger';
 import { HandledError } from './utils/errors';
@@ -95,8 +95,9 @@ program
     '--telemetry <boolean>',
     '是否启用遥测 (true 或 false，默认 true)',
     (value: string) => {
-      if (value === 'true') return true;
-      if (value === 'false') return false;
+      const normalized = value.trim().toLowerCase();
+      if (normalized === 'true') return true;
+      if (normalized === 'false') return false;
       throw new InvalidArgumentError('仅接受 true 或 false');
     },
     true,
@@ -133,6 +134,7 @@ function withTelemetryAction<T>(
           event: 'error',
           command: commandName,
           version,
+          ...extractSafeErrorMeta(error),
         });
       }
       const err = error as Error;

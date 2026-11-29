@@ -2,12 +2,16 @@ import chalk from 'chalk';
 import execa from 'execa';
 import semver from 'semver';
 import { version } from '../version';
+import { isCIEnvironment } from './env';
 
 const PACKAGE_NAME = 'mp-lens';
 const CHECK_TIMEOUT_MS = 4000;
 
 export async function checkForUpdates(): Promise<string | null> {
   try {
+    if (isCIEnvironment()) {
+      return null;
+    }
     if (version === 'unknown') {
       console.debug('当前版本未知，跳过版本检查');
       return null;

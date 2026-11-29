@@ -7,22 +7,35 @@ class TelemetryService {
   private enabled = false;
   private userId: string = '';
 
-  init(options: { telemetry?: boolean }) {
+  init(options: { telemetry?: boolean | string }): void {
     this.enabled = isTelemetryEnabled(options.telemetry);
     this.userId = this.enabled ? getOrCreateUserId() : '';
   }
 
-  capture(event: TelemetryEvent) {
+  capture(event: TelemetryEvent): void {
     if (!this.enabled) return;
 
     // Explicitly allow only the analytics fields we intend to send.
-    const postHogProperties = {
+    const postHogProperties: Record<string, string | number> = {
       command: event.command,
       version: event.version,
       timestamp: Date.now(),
       userId: this.userId,
-      ...(event.event === 'user-issue' ? { issueType: event.issueType } : {}),
     };
+
+    if (event.event === 'user-issue') {
+      postHogProperties.issueType = event.issueType;
+    } else if (event.event === 'error') {
+      if (event.errorName) {
+        postHogProperties.errorName = event.errorName;
+      }
+      if (event.errorCode) {
+        postHogProperties.errorCode = event.errorCode;
+      }
+      if (event.errorOrigin) {
+        postHogProperties.errorOrigin = event.errorOrigin;
+      }
+    }
 
     try {
       sendToPostHog({

@@ -1,22 +1,51 @@
-import { inferIssueType, telemetry, TelemetryEvent } from '../../src/telemetry';
+import * as path from 'path';
+import {
+  extractSafeErrorMeta,
+  inferIssueType,
+  telemetry,
+  TelemetryEvent,
+} from '../../src/telemetry';
+import { isTelemetryEnabled } from '../../src/telemetry/config';
 import { sendToPostHog } from '../../src/telemetry/posthog';
 import { getOrCreateUserId } from '../../src/telemetry/user';
+import { CI_ENV_VARS } from '../../src/utils/env';
 
 jest.mock('../../src/telemetry/posthog', () => ({ sendToPostHog: jest.fn() }));
 jest.mock('../../src/telemetry/user', () => ({
   getOrCreateUserId: jest.fn(() => 'test-user-id'),
 }));
 
+const ENV_KEYS = [
+  ...CI_ENV_VARS,
+  'DO_NOT_TRACK',
+  'MP_LENS_TELEMETRY_DISABLED',
+  'ANONYMIZED_TELEMETRY',
+];
+
 describe('Telemetry payload', () => {
+  const savedEnv: Record<string, string | undefined> = {};
+
   beforeEach(() => {
-    delete process.env.MP_LENS_TELEMETRY_DISABLED;
-    delete process.env.ANONYMIZED_TELEMETRY;
+    for (const key of ENV_KEYS) {
+      savedEnv[key] = process.env[key];
+      delete process.env[key];
+    }
+  });
+
+  afterEach(() => {
+    for (const key of ENV_KEYS) {
+      if (savedEnv[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = savedEnv[key];
+      }
+    }
   });
 
   const base = { command: 'graph', version: '1.0.0' };
   const events: TelemetryEvent[] = [
     { ...base, event: 'command' },
-    { ...base, event: 'error' },
+    { ...base, event: 'error', errorName: 'TypeError', errorCode: 'ENOENT', errorOrigin: 'cli.ts:10' },
     { ...base, event: 'user-issue', issueType: 'file-not-found' },
   ];
 
@@ -41,6 +70,9 @@ describe('Telemetry payload', () => {
         timestamp: expect.any(Number),
         userId: 'test-user-id',
         ...(event.event === 'user-issue' ? { issueType: 'file-not-found' } : {}),
+        ...(event.event === 'error'
+          ? { errorName: 'TypeError', errorCode: 'ENOENT', errorOrigin: 'cli.ts:10' }
+          : {}),
       },
     });
   });
@@ -50,6 +82,66 @@ describe('Telemetry payload', () => {
     telemetry.capture(events[0]);
     expect(getOrCreateUserId).not.toHaveBeenCalled();
     expect(sendToPostHog).not.toHaveBeenCalled();
+  });
+
+  describe('isTelemetryEnabled', () => {
+    it('disables telemetry for boolean false and string opt-out values', () => {
+      expect(isTelemetryEnabled(false)).toBe(false);
+      expect(isTelemetryEnabled('false')).toBe(false);
+      expect(isTelemetryEnabled('FALSE')).toBe(false);
+      expect(isTelemetryEnabled('0')).toBe(false);
+      expect(isTelemetryEnabled('no')).toBe(false);
+      expect(isTelemetryEnabled(true)).toBe(true);
+    });
+
+    it('disables telemetry when DO_NOT_TRACK or CI env vars are set', () => {
+      process.env.DO_NOT_TRACK = '1';
+      expect(isTelemetryEnabled(true)).toBe(false);
+      delete process.env.DO_NOT_TRACK;
+
+      process.env.CI = 'true';
+      expect(isTelemetryEnabled(true)).toBe(false);
+      delete process.env.CI;
+
+      process.env.GITHUB_ACTIONS = 'true';
+      expect(isTelemetryEnabled(true)).toBe(false);
+      delete process.env.GITHUB_ACTIONS;
+
+      process.env.CI = 'false';
+      expect(isTelemetryEnabled(true)).toBe(true);
+    });
+  });
+
+  describe('extractSafeErrorMeta', () => {
+    it('extracts errorName, errorCode, and internal errorOrigin without leaking user paths', () => {
+      const internalFile = path.resolve(__dirname, '../../src/commands/cpd.ts');
+      const err = new TypeError('Failed on /Users/alice/secret-project/app.json') as TypeError & {
+        code?: string;
+      };
+      err.code = 'ENOENT';
+      err.stack = [
+        'TypeError: Failed on /Users/alice/secret-project/app.json',
+        '    at Object.<anonymous> (/Users/alice/secret-project/index.js:10:5)',
+        `    at cpd (${internalFile}:84:15)`,
+      ].join('\n');
+
+      const meta = extractSafeErrorMeta(err);
+      expect(meta).toEqual({
+        errorName: 'TypeError',
+        errorCode: 'ENOENT',
+        errorOrigin: 'commands/cpd.ts:84',
+      });
+      expect(JSON.stringify(meta)).not.toContain('alice');
+      expect(JSON.stringify(meta)).not.toContain('secret-project');
+    });
+
+    it('omits errorOrigin when stack only contains external paths', () => {
+      const err = new Error('Private /Users/bob/app failure');
+      err.stack = 'Error: Private /Users/bob/app failure\n    at fn (/Users/bob/app/main.js:12:3)';
+      const meta = extractSafeErrorMeta(err);
+      expect(meta).toEqual({ errorName: 'Error' });
+      expect(JSON.stringify(meta)).not.toContain('bob');
+    });
   });
 
   describe('Issue Type Inference', () => {
@@ -97,6 +189,26 @@ describe('Telemetry payload', () => {
 
       messages.forEach((message) => {
         expect(inferIssueType(message)).toBe('config-error');
+      });
+    });
+
+    it('should infer ambiguous-config issue type', () => {
+      const messages = ['发现多个有效的 app.json 文件', 'Ambiguous entry file'];
+
+      messages.forEach((message) => {
+        expect(inferIssueType(message)).toBe('ambiguous-config');
+      });
+    });
+
+    it('should infer git-error issue type', () => {
+      const messages = [
+        '切换分支失败: main',
+        '当前目录不是一个 Git 仓库',
+        '工作区不干净，请先提交或暂存更改',
+      ];
+
+      messages.forEach((message) => {
+        expect(inferIssueType(message)).toBe('git-error');
       });
     });
 

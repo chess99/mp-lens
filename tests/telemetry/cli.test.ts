@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { CI_ENV_VARS } from '../../src/utils/env';
 
 const cli = resolve(__dirname, '../../dist/cli.js');
 const privateMarker = 'synthetic-private-project';
@@ -41,15 +42,18 @@ Module._load = function (request, parent, ...rest) {
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
     delete env.MP_LENS_TELEMETRY_DISABLED;
     delete env.ANONYMIZED_TELEMETRY;
-    const result = spawnSync(
-      process.execPath,
-      ['--require', preload, cli, ...flags, '--project', join(home, privateMarker), 'graph'],
-      {
-        encoding: 'utf8',
-        timeout: 10_000,
-        env: { ...env, MP_LENS_TEST_CLI: cli, MP_LENS_TEST_SCENARIO: scenario, ...overrides },
-      },
-    );
+    delete env.DO_NOT_TRACK;
+    for (const key of CI_ENV_VARS) {
+      delete env[key];
+    }
+    const cliArgs = flags.includes('graph')
+      ? ['--require', preload, cli, '--project', join(home, privateMarker), ...flags]
+      : ['--require', preload, cli, ...flags, '--project', join(home, privateMarker), 'graph'];
+    const result = spawnSync(process.execPath, cliArgs, {
+      encoding: 'utf8',
+      timeout: 10_000,
+      env: { ...env, MP_LENS_TEST_CLI: cli, MP_LENS_TEST_SCENARIO: scenario, ...overrides },
+    });
     if (result.error) throw result.error;
     const captures = result.stdout
       .split(/\r?\n/)
@@ -70,8 +74,12 @@ describe('Built CLI telemetry', () => {
   it.each([
     { flags: ['--telemetry', 'false'], env: {} },
     { flags: ['--telemetry=false'], env: {} },
+    { flags: ['graph', '--telemetry=false'], env: {} },
+    { flags: ['graph', '--telemetry', 'false'], env: {} },
     { flags: ['--telemetry', 'true'], env: { MP_LENS_TELEMETRY_DISABLED: 'true' } },
     { flags: ['--telemetry', 'true'], env: { ANONYMIZED_TELEMETRY: 'false' } },
+    { flags: ['--telemetry', 'true'], env: { DO_NOT_TRACK: '1' } },
+    { flags: ['--telemetry', 'true'], env: { CI: 'true' } },
   ])('honors opt-out: %j', ({ flags, env }) => {
     const result = runCli(flags, 'unexpected', env);
     expect(result.status).toBe(1);
@@ -113,7 +121,13 @@ describe('Built CLI telemetry', () => {
         {
           event,
           distinctId,
-          properties: { ...properties, ...(category ? { issueType: category } : {}) },
+          properties: {
+            ...properties,
+            ...(category ? { issueType: category } : {}),
+            ...(event === 'error'
+              ? { errorName: 'Error', errorOrigin: expect.stringMatching(/^cli\.js:\d+$/) }
+              : {}),
+          },
         },
       ]);
       expect(JSON.stringify(result.captures)).not.toContain(privateMarker);

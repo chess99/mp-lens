@@ -7,6 +7,13 @@ import { CmdCleanOptions, GlobalCliOptions } from '../types/command-options';
 import { initializeCommandContext } from '../utils/command-init';
 import { logger } from '../utils/debug-logger';
 
+function isPromptCancelledError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === 'ExitPromptError' || error.name === 'AbortPromptError')
+  );
+}
+
 /**
  * Cleans unused files: lists, prompts for deletion, or writes changes directly.
  */
@@ -45,15 +52,23 @@ export async function clean(
     let proceed = writeDirectly;
     if (!proceed) {
       // Prompt only if not in direct write mode
-      const answers = await inquirer.prompt([
-        {
-          type: 'confirm',
-          name: 'proceedConfirm',
-          message: `是否删除这 ${unusedFiles.length} 个文件?`,
-          default: false,
-        },
-      ]);
-      proceed = answers.proceedConfirm;
+      try {
+        const answers = await inquirer.prompt([
+          {
+            type: 'confirm',
+            name: 'proceedConfirm',
+            message: `是否删除这 ${unusedFiles.length} 个文件?`,
+            default: false,
+          },
+        ]);
+        proceed = answers.proceedConfirm;
+      } catch (promptError) {
+        if (isPromptCancelledError(promptError)) {
+          logger.info('操作已取消。');
+          return;
+        }
+        throw promptError;
+      }
     }
 
     if (!proceed) {
