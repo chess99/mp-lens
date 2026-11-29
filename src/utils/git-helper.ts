@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { logger } from './debug-logger';
 import { HandledError } from './errors';
 
@@ -7,7 +7,7 @@ import { HandledError } from './errors';
  */
 export function isGitRepository(projectRoot: string): boolean {
   try {
-    execSync('git rev-parse --git-dir', { cwd: projectRoot, stdio: 'ignore' });
+    execFileSync('git', ['rev-parse', '--git-dir'], { cwd: projectRoot, stdio: 'ignore' });
     return true;
   } catch {
     return false;
@@ -22,9 +22,10 @@ export function isGitRepository(projectRoot: string): boolean {
 export function getDefaultBranch(projectRoot: string): string {
   // 1) 尝试解析 origin/HEAD -> origin/<branch>
   try {
-    const symRef = execSync('git symbolic-ref refs/remotes/origin/HEAD', {
+    const symRef = execFileSync('git', ['symbolic-ref', 'refs/remotes/origin/HEAD'], {
       cwd: projectRoot,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
     // 形如: refs/remotes/origin/main
     const match = symRef.match(/refs\/remotes\/origin\/(.+)$/);
@@ -40,9 +41,10 @@ export function getDefaultBranch(projectRoot: string): string {
 
   // 2) 从远程分支列表中选择常见默认分支
   try {
-    const remoteBranchesRaw = execSync('git branch -r', {
+    const remoteBranchesRaw = execFileSync('git', ['branch', '-r'], {
       cwd: projectRoot,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     const remoteBranches = remoteBranchesRaw
       .split('\n')
@@ -72,9 +74,10 @@ export function getDefaultBranch(projectRoot: string): string {
  */
 export function isWorkingDirectoryClean(projectRoot: string): boolean {
   try {
-    const output = execSync('git status --porcelain', {
+    const output = execFileSync('git', ['status', '--porcelain'], {
       cwd: projectRoot,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
     return output === '';
   } catch (error) {
@@ -88,9 +91,10 @@ export function isWorkingDirectoryClean(projectRoot: string): boolean {
  */
 function getCurrentBranch(projectRoot: string): string {
   try {
-    return execSync('git rev-parse --abbrev-ref HEAD', {
+    return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
       cwd: projectRoot,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
   } catch (error) {
     throw new HandledError(`获取当前分支失败: ${(error as Error).message}`);
@@ -102,7 +106,7 @@ function getCurrentBranch(projectRoot: string): string {
  */
 export function branchOrCommitExists(projectRoot: string, ref: string): boolean {
   try {
-    execSync(`git rev-parse --verify ${ref}`, {
+    execFileSync('git', ['rev-parse', '--verify', ref], {
       cwd: projectRoot,
       stdio: 'ignore',
     });
@@ -118,12 +122,21 @@ export function branchOrCommitExists(projectRoot: string, ref: string): boolean 
 function checkoutBranch(projectRoot: string, ref: string): void {
   try {
     logger.info(`正在切换到: ${ref}`);
-    execSync(`git checkout ${ref}`, {
+    execFileSync('git', ['checkout', ref], {
       cwd: projectRoot,
-      stdio: 'inherit',
+      encoding: 'utf8',
+      stdio: 'pipe',
     });
-  } catch (error) {
-    throw new HandledError(`切换分支失败: ${(error as Error).message}`);
+  } catch (error: unknown) {
+    const err = error as { stderr?: string | Buffer; message?: string };
+    const stderrText =
+      typeof err.stderr === 'string'
+        ? err.stderr.trim()
+        : Buffer.isBuffer(err.stderr)
+          ? err.stderr.toString('utf8').trim()
+          : '';
+    const detail = stderrText || err.message || String(error);
+    throw new HandledError(`切换分支失败 (${ref}): ${detail}`);
   }
 }
 

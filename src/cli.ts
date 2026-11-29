@@ -208,7 +208,7 @@ program
 program
   .command('diff')
   .description('比较两个 Git 分支或提交之间的包大小差异')
-  .option('--base <string>', '基准分支或提交 (默认为 master)')
+  .option('--base <string>', '基准分支或提交 (默认自动检测仓库默认分支)')
   .option('--target <string>', '目标分支或提交 (默认为 HEAD)')
   .action(withTelemetryAction('diff', diffBundle));
 

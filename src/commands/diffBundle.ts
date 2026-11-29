@@ -124,7 +124,7 @@ export async function diffBundle(
   cmdOptions: CmdDiffOptions,
 ): Promise<void> {
   logger.info('开始分析包大小变化...');
-  const projectRoot = cliOptions.project;
+  const projectRoot = path.resolve(cliOptions.project);
 
   if (!isGitRepository(projectRoot)) {
     throw new HandledError('当前目录不是一个 Git 仓库。请在 Git 仓库内运行此命令。');
@@ -140,6 +140,8 @@ export async function diffBundle(
   let targetSizes: PackageAnalysisResult;
 
   const gitManager = new GitSwitchManager(projectRoot);
+  let primaryError: unknown;
+  let restoreError: unknown;
 
   try {
     // --- Analyze Target ---
@@ -160,7 +162,9 @@ export async function diffBundle(
     // --- Analyze Base ---
     if (baseRef !== gitManager.getCurrentBranch()) {
       if (!isWorkingDirectoryClean(projectRoot)) {
-        logger.warn('切换到基准前检测到工作区不干净，这可能导致分析不准确。');
+        throw new HandledError(
+          '工作区不干净，请提交或暂存更改 (例如 git stash) 后再切换到基准分支进行对比。',
+        );
       }
       if (!branchOrCommitExists(projectRoot, baseRef)) {
         throw new HandledError(`基准提交或分支 '${baseRef}' 不存在。`);
@@ -169,8 +173,27 @@ export async function diffBundle(
       gitManager.switchTo(baseRef);
     }
     baseSizes = await getProjectPackageSizes(cliOptions, projectRoot);
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
-    gitManager.restore();
+    try {
+      gitManager.restore();
+    } catch (err) {
+      if (primaryError) {
+        logger.warn(
+          `恢复到原始分支 '${gitManager.getOriginalBranch()}' 失败，请手动执行 git checkout ${gitManager.getOriginalBranch()}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      } else {
+        restoreError = err;
+      }
+    }
+  }
+
+  if (restoreError) {
+    throw restoreError;
   }
 
   // --- Display file-level details first ---

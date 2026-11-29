@@ -3,6 +3,7 @@ import * as path from 'path';
 import { ConfigFileOptions } from '../../src/types/command-options';
 import { ConfigLoader } from '../../src/utils/config-loader';
 import { logger } from '../../src/utils/debug-logger';
+import { HandledError } from '../../src/utils/errors';
 import { silenceLogger } from '../helpers/logger';
 
 // Get actual path module *before* mocking
@@ -107,7 +108,20 @@ describe('ConfigLoader', () => {
     (path.normalize as jest.Mock).mockImplementation((p) => actualPath.normalize(p)); // Ensure normalize is mocked
 
     // Default mock behaviors for fs
-    (fs.existsSync as jest.Mock).mockReturnValue(false); // Default: file doesn't exist
+    const existingExplicitConfigs = new Set([
+      actualPath.normalize(actualPath.resolve(projectRoot, 'my-config.json')),
+      actualPath.normalize(actualPath.resolve(projectRoot, 'my-config.js')),
+      actualPath.normalize(actualPath.resolve(projectRoot, 'my-config-func.js')),
+      actualPath.normalize(actualPath.resolve(projectRoot, 'my-config-es.js')),
+      actualPath.normalize(actualPath.resolve(projectRoot, 'my-config-es-func.js')),
+      actualPath.normalize(actualPath.resolve(projectRoot, 'my-config.ts')),
+      actualPath.normalize(actualPath.resolve(projectRoot, 'invalid.json')),
+      actualPath.normalize(actualPath.resolve(projectRoot, 'error.js')),
+      actualPath.normalize(actualPath.resolve(projectRoot, 'my-config.yaml')),
+    ]);
+    (fs.existsSync as jest.Mock).mockImplementation((filePath: string) =>
+      existingExplicitConfigs.has(actualPath.normalize(filePath)),
+    );
     (fs.readFileSync as jest.Mock).mockImplementation((filePath) => {
       const normalizedPath = actualPath.normalize(filePath); // Normalize path for comparison
       // Handle JSON specifically
@@ -243,10 +257,15 @@ describe('ConfigLoader', () => {
     expect(loadedConfig).toEqual(mockConfig);
   });
 
-  it('should return null if specified config path loading fails (e.g., read error)', async () => {
+  it('should throw HandledError if specified config path does not exist', async () => {
     const configPath = 'nonexistent.json';
+    await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
+    expect(fs.readFileSync).not.toHaveBeenCalled();
+  });
+
+  it('should throw HandledError if specified config path reading fails', async () => {
+    const configPath = 'my-config.json';
     const fullConfigPath = actualPath.resolve(projectRoot, configPath);
-    // Override beforeEach mock to throw for this specific path
     (fs.readFileSync as jest.Mock).mockImplementation((filePath) => {
       if (actualPath.normalize(filePath) === actualPath.normalize(fullConfigPath)) {
         throw new Error('Read Error');
@@ -254,16 +273,13 @@ describe('ConfigLoader', () => {
       throw new Error('Unexpected readFileSync call');
     });
 
-    const loadedConfig = await ConfigLoader.loadConfig(configPath, projectRoot);
-
-    expect(loadedConfig).toBeNull();
+    await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
     expect(fs.readFileSync).toHaveBeenCalledWith(fullConfigPath, 'utf-8');
-    // Verify error was logged without checking the specific message
     expect(logger.error).toHaveBeenCalled();
   });
 
   it('should return null if no config file is found during auto-search', async () => {
-    // existsSync mock already returns false by default in beforeEach
+    // existsSync mock already returns false for default config names in beforeEach
     const loadedConfig = await ConfigLoader.loadConfig(undefined, projectRoot);
     expect(loadedConfig).toBeNull();
     // Check that default paths were checked using the absolute paths
@@ -276,32 +292,24 @@ describe('ConfigLoader', () => {
     expect(fs.existsSync).toHaveBeenCalledWith(actualPath.join(projectRoot, 'mp-lens.config.json'));
   });
 
-  it('should return null and log error if JSON parsing fails', async () => {
+  it('should throw HandledError and log error if JSON parsing fails', async () => {
     const configPath = 'invalid.json';
     const fullConfigPath = actualPath.resolve(projectRoot, configPath);
-    // readFileSync mock for invalid JSON is in beforeEach
 
-    const loadedConfig = await ConfigLoader.loadConfig(configPath, projectRoot);
-
-    expect(loadedConfig).toBeNull();
+    await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
     expect(fs.readFileSync).toHaveBeenCalledWith(fullConfigPath, 'utf-8');
-    // Verify error was logged without checking the specific message
     expect(logger.error).toHaveBeenCalled();
   });
 
-  it('should return null and log error if JS loading fails (require throws)', async () => {
+  it('should throw HandledError and log error if JS loading fails (require throws)', async () => {
     const configPath = 'error.js';
-    // The mock for '/fake/project/root/error.js' throws an error via jest.mock
 
-    const loadedConfig = await ConfigLoader.loadConfig(configPath, projectRoot);
-
-    expect(loadedConfig).toBeNull(); // Loader should catch the error from require
-    // Verify error was logged without checking the specific message
+    await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
     expect(logger.error).toHaveBeenCalled();
     expect(mockTsNodeRegister).not.toHaveBeenCalled();
   });
 
-  it('should return null and log error if TS loading fails because ts-node require fails', async () => {
+  it('should throw HandledError and log error if TS loading fails because ts-node require fails', async () => {
     const configPath = 'my-config.ts';
     const requireError = new Error('TS Require Error');
 
@@ -314,16 +322,12 @@ describe('ConfigLoader', () => {
       { virtual: true },
     );
 
-    // Relying on afterEach's jest.resetModules() to reload ConfigLoader
-    const loadedConfig = await ConfigLoader.loadConfig(configPath, projectRoot);
-
-    expect(loadedConfig).toBeNull();
+    await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
     expect(mockTsNodeRegister).toHaveBeenCalledTimes(1); // Registration happens before require
-    // Verify error was logged without checking the specific message
     expect(logger.error).toHaveBeenCalled();
   });
 
-  it('should return null and log error if TS loading fails because ts-node registration fails', async () => {
+  it('should throw HandledError and log error if TS loading fails because ts-node registration fails', async () => {
     const configPath = 'my-config.ts';
     const registrationError = new Error('ts-node registration failed');
 
@@ -339,22 +343,22 @@ describe('ConfigLoader', () => {
     );
     // Need to reset modules to pick up the new ts-node mock
     jest.resetModules();
+    const reloadedFs = await import('fs');
+    (reloadedFs.existsSync as jest.Mock).mockReturnValue(true);
     const { ConfigLoader: ReloadedConfigLoader } = await import('../../src/utils/config-loader');
+    const { HandledError: ReloadedHandledError } = await import('../../src/utils/errors');
     const { logger: reloadedLogger } = await import('../../src/utils/debug-logger');
     const reloadedLoggerSpies = silenceLogger(reloadedLogger);
 
-    const loadedConfig = await ReloadedConfigLoader.loadConfig(configPath, projectRoot);
-
-    expect(loadedConfig).toBeNull();
-    // Verify error was logged without checking the specific message
+    await expect(ReloadedConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(
+      ReloadedHandledError,
+    );
     expect(reloadedLoggerSpies.error).toHaveBeenCalled();
   });
 
-  it('should return null and log warning for unsupported config file extensions', async () => {
+  it('should throw HandledError for unsupported config file extensions', async () => {
     const configPath = 'my-config.yaml';
 
-    const loadedConfig = await ConfigLoader.loadConfig(configPath, projectRoot);
-
-    expect(loadedConfig).toBeNull();
+    await expect(ConfigLoader.loadConfig(configPath, projectRoot)).rejects.toThrow(HandledError);
   });
 });

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigFileOptions } from '../types/command-options';
 import { logger } from './debug-logger';
+import { HandledError } from './errors';
 import { parseJsonc } from './jsonc';
 
 /**
@@ -13,15 +14,19 @@ export class ConfigLoader {
    * 从指定路径加载配置文件
    * @param configPath 配置文件路径，如果未提供，将自动搜索
    * @param projectRoot 项目根目录
-   * @returns 配置对象或null（未找到配置文件）
+   * @returns 配置对象或null（仅当未指定路径且自动搜索未找到配置文件时）
    */
   static async loadConfig(
     configPath?: string,
     projectRoot: string = process.cwd(),
   ): Promise<ConfigFileOptions | null> {
-    // 如果提供了具体的配置文件路径，直接尝试加载
+    // 如果提供了具体的配置文件路径，未找到或加载失败时立即抛出 HandledError
     if (configPath) {
-      return this.loadConfigFile(path.resolve(projectRoot, configPath));
+      const resolvedPath = path.resolve(projectRoot, configPath);
+      if (!fs.existsSync(resolvedPath)) {
+        throw new HandledError(`找不到指定的配置文件: ${resolvedPath}`);
+      }
+      return this.loadConfigFile(resolvedPath);
     }
 
     // 默认配置文件名称（支持多种格式）
@@ -52,18 +57,23 @@ export class ConfigLoader {
       // 处理不同类型的配置文件
       switch (ext) {
         case '.js':
-          return this.loadJavaScriptConfig(filePath);
+          return await this.loadJavaScriptConfig(filePath);
         case '.ts':
-          return this.loadTypeScriptConfig(filePath);
+          return await this.loadTypeScriptConfig(filePath);
         case '.json':
           return this.loadJsonConfig(filePath);
         default:
-          logger.warn(`不支持的配置文件格式: ${ext}`);
-          return null;
+          throw new HandledError(
+            `不支持的配置文件格式: ${ext || '(无扩展名)'} (${filePath})，仅支持 .js、.ts、.json`,
+          );
       }
     } catch (error) {
-      logger.error(`加载配置文件失败: ${(error as Error).message}`);
-      return null;
+      if (error instanceof HandledError) {
+        throw error;
+      }
+      const msg = (error as Error).message;
+      logger.error(`加载配置文件失败: ${msg}`);
+      throw new HandledError(`加载配置文件失败 (${filePath}): ${msg}`);
     }
   }
 
@@ -75,8 +85,9 @@ export class ConfigLoader {
       const content = fs.readFileSync(filePath, 'utf-8');
       return parseJsonc<ConfigFileOptions>(content);
     } catch (error) {
-      logger.error(`解析JSON配置文件失败: ${(error as Error).message}`);
-      return null;
+      const msg = (error as Error).message;
+      logger.error(`解析JSON配置文件失败: ${msg}`);
+      throw new HandledError(`解析 JSON 配置文件失败 (${filePath}): ${msg}`);
     }
   }
 
@@ -109,8 +120,9 @@ export class ConfigLoader {
 
       return config;
     } catch (error) {
-      logger.error(`加载JavaScript配置文件失败: ${(error as Error).message}`);
-      return null;
+      const msg = (error as Error).message;
+      logger.error(`加载JavaScript配置文件失败: ${msg}`);
+      throw new HandledError(`加载 JavaScript 配置文件失败 (${filePath}): ${msg}`);
     }
   }
 
@@ -135,14 +147,20 @@ export class ConfigLoader {
       } catch (e) {
         const tsNodeError = e as Error;
         logger.error(`加载TypeScript配置需要安装ts-node: ${tsNodeError.message}`);
-        return null;
+        throw new HandledError(
+          `加载 TypeScript 配置文件 (${filePath}) 需要安装 ts-node: ${tsNodeError.message}`,
+        );
       }
 
       // 使用与JavaScript相同的加载逻辑
-      return this.loadJavaScriptConfig(filePath);
+      return await this.loadJavaScriptConfig(filePath);
     } catch (error) {
-      logger.error(`加载TypeScript配置文件失败: ${(error as Error).message}`);
-      return null;
+      if (error instanceof HandledError) {
+        throw error;
+      }
+      const msg = (error as Error).message;
+      logger.error(`加载TypeScript配置文件失败: ${msg}`);
+      throw new HandledError(`加载 TypeScript 配置文件失败 (${filePath}): ${msg}`);
     }
   }
 }

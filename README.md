@@ -61,17 +61,17 @@ mp-lens clean --write
 这些选项适用于所有命令：
 
 - `-p, --project <路径>`: 指定项目的根目录 (默认: 当前执行命令的目录)。
-- `--miniapp-root <路径>`: 指定小程序代码所在的子目录（相对于项目根目录）。如果未指定，工具会尝试自动检测（如 `src`, `miniprogram`）。
+- `--miniapp-root <路径>`: 指定小程序代码所在的子目录（相对于项目根目录）。如果未指定，工具会自动读取 `project.private.config.json` / `project.config.json` 中的 `miniprogramRoot`，或扫描 `app.json`（如 `src`、`miniprogram`）。
 - `--entry-file <路径>`: 指定入口文件路径（相对于 `miniappRoot`，默认为 `app.json`）。
-- `--config <路径>`: 指定配置文件的路径。
-- `--exclude <Glob模式>`: 用于排除文件/目录的 Glob 模式。可多次使用此选项。
+- `--config <路径>`: 指定配置文件的路径（显式指定时若文件不存在或解析失败将直接报错退出）。
+- `--exclude <Glob模式>`: 用于排除文件/目录的 Glob 模式，支持逗号分隔或重复传入。
 - `--essential-files <文件1,...>`: 指定应被视为"必要"的文件路径（相对于 `miniappRoot`），这些文件不会被报告为未使用。
 - `--include-assets`: 在分析和清理中包含图片等资源文件 (默认不包含)。
 - `-v, --verbose`: 显示更详细的日志输出，有助于调试。
 - `-h, --help`: 显示帮助信息。
-- `--telemetry <true|false>`: 是否启用使用统计（默认开启）。
+- `--telemetry <true|false>`: 是否启用使用统计（默认开启，在 CI 环境或设置 `DO_NOT_TRACK=1` / `MP_LENS_TELEMETRY_DISABLED=true` / `ANONYMIZED_TELEMETRY=false` 时自动关闭）。
 
-使用统计包含命令名、版本、事件类别、时间和本地生成的随机标识，不包含命令参数、错误原文或堆栈。用 `mp-lens --telemetry false <命令>` 关闭。关闭使用统计不影响终端错误提示，也不关闭独立的 npm 版本检查。
+使用统计仅包含命令名、版本、事件类别（及无个人信息的错误类型/包内位置）、时间和本地生成的随机标识，不包含命令参数、本机路径、错误原文或堆栈。用 `mp-lens --telemetry false <命令>` 或 `--telemetry=false` 关闭。关闭使用统计不影响终端错误提示。
 
 ### `clean` - 分析并移除未使用的文件
 
@@ -83,15 +83,19 @@ mp-lens clean --write
 # 预览模式: 分析并列出未使用文件，然后提示确认删除
 mp-lens clean
 
+# 指定项目目录执行清理
+mp-lens clean ./my-miniprogram
+
 # 写入模式: 实际删除文件
 mp-lens clean --write
 
-# 清理时排除特定目录
-mp-lens --exclude "**/legacy/**" clean
+# 清理时排除特定目录（支持逗号分隔或重复 --exclude）
+mp-lens --exclude "**/legacy/**,**/mock/**" clean
 ```
 
-**选项:**
+**参数与选项:**
 
+- `[project]` (可选): 项目根目录路径（不可与 `-p/--project` 同时使用）。
 - `--write`: 实际写入更改（删除文件），不进行确认提示。
 
 ### `graph` - 生成依赖关系图
@@ -102,12 +106,13 @@ mp-lens --exclude "**/legacy/**" clean
 # 生成交互式 HTML 依赖图
 mp-lens graph
 
-# 生成 JSON 格式的依赖图数据
-mp-lens graph -f json -o dependency-data.json
+# 指定项目目录并生成 JSON 格式的依赖图数据
+mp-lens graph ./my-miniprogram -f json -o dependency-data.json
 ```
 
-**选项:**
+**参数与选项:**
 
+- `[project]` (可选): 项目根目录路径（不可与 `-p/--project` 同时使用）。
 - `-f, --format <format>`: 输出格式 (html|json)。默认为 `html`。
 - `-o, --output <file>`: 保存图文件的路径。
 
@@ -138,13 +143,17 @@ mp-lens lint --fix
 # 预览将移除的 CSS (不实际写入文件)
 mp-lens purgewxss
 
+# 指定单个 WXSS 文件或子目录
+mp-lens purgewxss pages/index/index.wxss
+mp-lens purgewxss pages/index
+
 # 实际写入更改 (谨慎使用!)
 mp-lens purgewxss --write
 ```
 
 **选项:**
 
-- `[wxss-file-path]` (可选): 指定要分析的具体 WXSS 文件。
+- `[wxss-file-path]` (可选): 指定要分析的具体 `.wxss` 文件或目录。
 - `--write`: **(高风险)** 实际将优化后的 CSS 写入 `.wxss` 文件。
 
 ### `diff` - 对比不同版本间的包体差异
@@ -152,14 +161,19 @@ mp-lens purgewxss --write
 分析并对比两个 Git 提交（分支或标签）之间的小程序包体构成和大小差异。
 
 ```bash
-# 对比当前分支与 master 分支的包体差异
-mp-lens diff --base master --target HEAD
+# 对比当前工作区与默认分支（自动检测 origin/HEAD -> main -> master）的包体差异
+mp-lens diff
+
+# 指定基准与目标分支
+mp-lens diff --base main --target HEAD
 ```
 
 **选项:**
 
-- `--base <分支/提交>`: 指定对比的基准版本 (默认: `master`)。
+- `--base <分支/提交>`: 指定对比的基准版本 (默认: 自动检测仓库默认分支)。
 - `--target <分支/提交>`: 指定对比的目标版本 (默认: `HEAD`)。
+
+> 提示：如需切换分支进行对比，请先保持 Git 工作区干净（提交或 `git stash`）。
 
 ### `cpd` - 代码重复检测 (Copy-Paste Detection)
 
@@ -198,9 +212,9 @@ module.exports = {
 
 详情请参阅：[**mp-lens 与 Knip 集成指南**](docs/knip-integration.md)
 
-### `uni-app` 项目
+### `uni-app` / Taro 等编译型项目
 
-对于基于 Vue 的 `uni-app` 项目，由于项目结构不同，**无需使用 mp-lens**，直接使用 Knip 即可。我们提供了针对 `uni-app` 的最佳实践配置：
+`mp-lens` 的依赖图与清理分析基于原生小程序的 `app.json` 与 `.wxml`/`.wxss`/`.js` 结构。若您的源码是 `uni-app`（`pages.json`）或 Taro（`app.config.*`），可以先编译出微信小程序产物，再对编译产物目录运行分析（例如 `mp-lens -p dist/build/mp-weixin graph`）；对于源码级别的死代码清理，建议使用 Knip：
 
 [**在 uni-app 项目中使用 Knip**](docs/uniapp-knip.md)
 
