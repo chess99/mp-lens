@@ -8,13 +8,15 @@ on:
 jobs:
   build-and-publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
-      # Setup .npmrc file to publish to npm
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org/' # Use the official registry
+          registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
         run: npm ci # Use ci for cleaner installs in CI
@@ -26,6 +28,4 @@ jobs:
         run: npm run build
 
       - name: Publish to npm
-        run: npm publish --access public # Add --access public if publishing a scoped package for the first time
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }} # Use the secret token
+        run: npm publish --access public

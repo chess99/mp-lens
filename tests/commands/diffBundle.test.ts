@@ -133,7 +133,7 @@ describe('diffBundle command', () => {
     try {
       await diffBundle(cliOptions(repoDir), { base: 'HEAD', target: 'main' });
       const output = consoleSpy.mock.calls.map((call) => call.join(' ')).join('\n');
-      expect(output).toContain('pages/index/index.js');
+      expect(output.replace(/\\/g, '/')).toContain('pages/index/index.js');
       expect(output).not.toContain('所有文件大小均未发生变化');
       expect(git(repoDir, ['branch', '--show-current'])).toBe('feature');
     } finally {
